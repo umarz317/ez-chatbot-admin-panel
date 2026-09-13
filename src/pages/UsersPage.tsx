@@ -1,3 +1,4 @@
+import { ModerationLabel } from '../components/ModerationLabel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -281,7 +282,7 @@ export function UsersPage({ apiKey, presence }: UsersPageProps) {
                       </span>
                     </div>
                     <p className="m-0 mt-0.5 truncate text-sm text-[#6D7175]">{item.user.email || '-'}</p>
-                    {item.user.moderation_label === 'marketing_spam' ? <span className="inline-flex rounded-full bg-[#FFF1F0] px-2 py-0.5 text-xs font-medium text-[#A0151A]">Marketing / spam · Blocked</span> : null}
+                    <ModerationLabel label={item.user.moderation_label} />
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#6D7175]">
                       <span>{item.session_count} sessions</span>
                       <span>{item.open_ticket_count} open tickets</span>
@@ -333,7 +334,7 @@ export function UsersPage({ apiKey, presence }: UsersPageProps) {
                   </p>
                   <p className="m-0 mt-1 text-sm text-[#6D7175]">{selectedUser.user.email || '-'}</p>
                   <p className="m-0 mt-1 text-sm text-[#6D7175]">{selectedUser.user.phone || 'No phone'}</p>
-                  {selectedUser.user.moderation_label === 'marketing_spam' ? <span className="inline-flex rounded-full bg-[#FFF1F0] px-2 py-0.5 text-xs font-medium text-[#A0151A]">Marketing / spam · Blocked</span> : null}
+                  <ModerationLabel label={selectedUser.user.moderation_label} />
                 </div>
                 {selectedUser.user.id !== null ? (
                   <button

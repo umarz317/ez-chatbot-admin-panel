@@ -374,3 +374,15 @@ export function updateAdminTicket(
     },
   )
 }
+
+export function fetchAdminBlocks(apiKey: string, params: { q: string; type: string; page: number }): Promise<import('../types').AdminBlocksResponse> {
+  return adminFetch('/api/admin/blocks', apiKey, { ...params, limit: 50 })
+}
+
+export function createAdminBlock(apiKey: string, payload: { type: 'email' | 'ip'; value: string; reason: string; label: string }): Promise<{ status: string }> {
+  return adminFetch('/api/admin/blocks', apiKey, undefined, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function removeAdminBlock(apiKey: string, identityKey: string): Promise<{ status: string }> {
+  return adminFetch('/api/admin/blocks', apiKey, undefined, { method: 'DELETE', body: JSON.stringify({ identity_key: identityKey }) })
+}

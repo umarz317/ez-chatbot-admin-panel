@@ -163,3 +163,21 @@ export type AdminTicketsResponse = {
   total_pages: number
   items: AdminTicket[]
 }
+
+export type AdminBlock = {
+  identity_key: string
+  type: 'email' | 'ip'
+  value: string
+  label: 'marketing_spam' | 'manual_block'
+  reason: string
+  evidence: string
+  created_at: string | null
+}
+
+export type AdminBlocksResponse = {
+  items: AdminBlock[]
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+}

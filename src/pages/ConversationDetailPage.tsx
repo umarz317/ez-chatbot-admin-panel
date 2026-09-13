@@ -1,3 +1,4 @@
+import { ModerationLabel } from '../components/ModerationLabel'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
@@ -395,6 +396,8 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
             >
               {isOnline ? 'Online' : 'Offline'}
             </span>
+            <ModerationLabel label={session?.user.moderation_label} />
+            <Link className="text-xs font-medium text-[#008060] underline" to={`/blocks?email=${encodeURIComponent(session?.user.email || '')}&q=${encodeURIComponent(session?.user.email || '')}`}>Manage blocks</Link>
             {handoff ? (
               <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${handoffBadgeClass(handoff.status)}`}>
                 {handoffLabel(handoff.status)}

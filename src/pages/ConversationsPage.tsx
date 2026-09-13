@@ -1,3 +1,4 @@
+import { ModerationLabel } from '../components/ModerationLabel'
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -386,7 +387,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                     ) : null}
                   </div>
                   <p className="m-0 mt-1 truncate text-xs text-[#8C9196]">{group.email || 'No email'}</p>
-                  {group.moderationLabel === 'marketing_spam' ? <span className="inline-flex rounded-full bg-[#FFF1F0] px-2 py-0.5 text-xs font-medium text-[#A0151A]">Marketing / spam · Blocked</span> : null}
+                  <ModerationLabel label={group.moderationLabel} />
                   {!group.isOnline ? (
                     <p className="m-0 mt-1 text-[11px] text-[#8C9196]">
                       {formatLastSeen(group.lastSeenAt)}

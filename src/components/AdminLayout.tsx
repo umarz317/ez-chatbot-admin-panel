@@ -1,5 +1,5 @@
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { ChatBubbleLeftRightIcon, ArrowRightStartOnRectangleIcon, LifebuoyIcon, UsersIcon } from '@heroicons/react/24/outline'
+import { ChatBubbleLeftRightIcon, ArrowRightStartOnRectangleIcon, LifebuoyIcon, UsersIcon, ShieldExclamationIcon } from '@heroicons/react/24/outline'
 
 type AdminLayoutProps = {
   onLogout: () => void
@@ -56,6 +56,9 @@ export function AdminLayout({ onLogout }: AdminLayoutProps) {
               Users
             </NavLink>
 
+            <NavLink to="/blocks" className={({ isActive }) => `flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium no-underline transition ${isActive ? 'bg-white/15 text-white' : 'text-white/70 hover:bg-white/10 hover:text-white'}`}>
+              <ShieldExclamationIcon className="h-4 w-4" /> Blocked access
+            </NavLink>
             <div className="mx-1.5 hidden h-5 w-px bg-white/20 sm:block" />
 
             <button

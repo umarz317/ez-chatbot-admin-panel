@@ -9,6 +9,7 @@ import { ConversationsPage } from './pages/ConversationsPage'
 import { LoginPage } from './pages/LoginPage'
 import { TicketsPage } from './pages/TicketsPage'
 import { UsersPage } from './pages/UsersPage'
+import { BlocksPage } from './pages/BlocksPage'
 import { useAdminPresence } from './presence/useAdminPresence'
 
 function App() {
@@ -48,6 +49,7 @@ function App() {
             path="/tickets"
             element={<TicketsPage apiKey={authToken} />}
           />
+          <Route path="/blocks" element={<BlocksPage apiKey={authToken} />} />
           <Route
             path="/users"
             element={<UsersPage apiKey={authToken} presence={presence} />}
