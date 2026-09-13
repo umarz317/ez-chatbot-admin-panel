@@ -138,6 +138,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
         key: string
         displayName: string
         email: string | null
+        moderationLabel: string | null
         isOnline: boolean
         lastSeenAt: string | null
         openTicketCount: number
@@ -164,6 +165,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
           key: userKey,
           displayName,
           email: item.user.email,
+          moderationLabel: item.user.moderation_label || null,
           isOnline,
           lastSeenAt,
           openTicketCount: item.open_ticket_count || 0,
@@ -384,6 +386,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                     ) : null}
                   </div>
                   <p className="m-0 mt-1 truncate text-xs text-[#8C9196]">{group.email || 'No email'}</p>
+                  {group.moderationLabel === 'marketing_spam' ? <span className="inline-flex rounded-full bg-[#FFF1F0] px-2 py-0.5 text-xs font-medium text-[#A0151A]">Marketing / spam · Blocked</span> : null}
                   {!group.isOnline ? (
                     <p className="m-0 mt-1 text-[11px] text-[#8C9196]">
                       {formatLastSeen(group.lastSeenAt)}

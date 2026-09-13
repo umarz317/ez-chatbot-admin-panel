@@ -1,4 +1,5 @@
 export type AdminUser = {
+  moderation_label?: string | null
   id: number | null
   full_name: string | null
   username: string | null
