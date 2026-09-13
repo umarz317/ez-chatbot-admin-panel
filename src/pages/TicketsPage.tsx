@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ExclamationTriangleIcon,
@@ -49,9 +49,10 @@ export function TicketsPage({ apiKey }: TicketsPageProps) {
     q: '',
     status: 'all' as 'all' | AdminTicketStatus,
   })
-  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null)
-  const [noteDraft, setNoteDraft] = useState('')
-  const [statusDraft, setStatusDraft] = useState<AdminTicketStatus>('open')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedTicketId = Number(searchParams.get('ticket'))
+  const selectedTicketId = Number.isSafeInteger(requestedTicketId) && requestedTicketId > 0 ? requestedTicketId : null
+  const [draft, setDraft] = useState<{ id: number; status: AdminTicketStatus; note: string } | null>(null)
 
   const ticketsQuery = useQuery({
     queryKey: ['admin-tickets', apiKey, page, filters],
@@ -79,8 +80,7 @@ export function TicketsPage({ apiKey }: TicketsPageProps) {
     mutationFn: (payload: { status: AdminTicketStatus; admin_note: string }) =>
       updateAdminTicket(apiKey, selectedTicketId as number, payload),
     onSuccess: (result) => {
-      setNoteDraft(result.ticket.admin_note || '')
-      setStatusDraft(result.ticket.status)
+      setDraft({ id: result.ticket.id, status: result.ticket.status, note: result.ticket.admin_note || '' })
       queryClient.invalidateQueries({ queryKey: ['admin-ticket-detail', apiKey, selectedTicketId] })
       queryClient.invalidateQueries({ queryKey: ['admin-tickets', apiKey] })
       queryClient.invalidateQueries({ queryKey: ['admin-stats', apiKey] })
@@ -97,6 +97,8 @@ export function TicketsPage({ apiKey }: TicketsPageProps) {
   }, [ticketsQuery.data?.total_pages, page])
 
   const selectedTicket = selectedTicketQuery.data?.ticket || null
+  const statusDraft = draft?.id === selectedTicketId ? draft.status : selectedTicket?.status || 'open'
+  const noteDraft = draft?.id === selectedTicketId ? draft.note : selectedTicket?.admin_note || ''
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -108,9 +110,8 @@ export function TicketsPage({ apiKey }: TicketsPageProps) {
   }
 
   function selectTicket(ticketId: number, initialStatus: AdminTicketStatus, initialNote: string | null) {
-    setSelectedTicketId(ticketId)
-    setStatusDraft(initialStatus)
-    setNoteDraft(initialNote || '')
+    setSearchParams({ ticket: String(ticketId) })
+    setDraft({ id: ticketId, status: initialStatus, note: initialNote || '' })
   }
 
   return (
@@ -291,7 +292,7 @@ export function TicketsPage({ apiKey }: TicketsPageProps) {
               <div className="grid grid-cols-1 gap-2 md:grid-cols-[160px_1fr]">
                 <select
                   value={statusDraft}
-                  onChange={(event) => setStatusDraft(event.target.value as AdminTicketStatus)}
+                  onChange={(event) => setDraft({ id: selectedTicket.id, status: event.target.value as AdminTicketStatus, note: noteDraft })}
                   className="h-10 rounded border border-[#C9CCCF] bg-white px-3 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]"
                 >
                   {statusOptions.map((option) => (
@@ -301,7 +302,7 @@ export function TicketsPage({ apiKey }: TicketsPageProps) {
                 <textarea
                   rows={4}
                   value={noteDraft}
-                  onChange={(event) => setNoteDraft(event.target.value)}
+                  onChange={(event) => setDraft({ id: selectedTicket.id, status: statusDraft, note: event.target.value })}
                   placeholder="Admin note"
                   className="w-full rounded border border-[#C9CCCF] bg-white px-3 py-2 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]"
                 />

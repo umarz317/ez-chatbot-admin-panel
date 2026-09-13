@@ -590,9 +590,9 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                   <p className="m-0 text-xs font-medium uppercase tracking-wide text-[#6D7175]">Tickets</p>
                   <div className="mt-1 space-y-1">
                     {sessionTickets.slice(0, 3).map((ticket) => (
-                      <p key={ticket.id} className="m-0 text-xs text-[#202223]">
+                      <Link key={ticket.id} to={`/tickets?ticket=${ticket.id}`} className="block text-xs text-[#006E52] underline hover:text-[#004C3F]">
                         {ticket.ticket_key} · {ticket.status}
-                      </p>
+                      </Link>
                     ))}
                     {sessionTickets.length > 3 ? (
                       <p className="m-0 text-xs text-[#6D7175]">+{sessionTickets.length - 3} more</p>
@@ -636,7 +636,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                 const isSystemMessage = messageOrigin === 'system'
                 const canDeleteMessage = isAssistant && (isAdminMessage || isBotMessage)
                 const hideFilenameCaption = shouldHideAttachmentFilenameCaption(message)
-                const messageTickets = message.tickets || []
+                const messageTickets = message.tickets?.length ? message.tickets : sessionTickets.filter(ticket => message.content.includes(ticket.ticket_key))
                 const hasTicketTrigger = messageTickets.length > 0
 
                 return (
@@ -664,10 +664,10 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                             <span className="rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[11px] font-medium text-[#4A5560]">System</span>
                           ) : null}
                           {hasTicketTrigger ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
+                            <Link to={`/tickets?ticket=${messageTickets[0].id}`} className="inline-flex items-center gap-1 rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A] underline hover:bg-[#FFE3E0]">
                               <LifebuoyIcon className="h-3 w-3" />
-                              Triggered ticket
-                            </span>
+                              {isAssistant ? 'Related ticket' : 'Triggered ticket'}
+                            </Link>
                           ) : null}
                         </div>
                         <div className="flex items-center gap-3 self-end sm:self-auto">
@@ -775,13 +775,14 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                       {hasTicketTrigger ? (
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {messageTickets.map((ticket) => (
-                            <span
+                            <Link
                               key={ticket.id}
-                              className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]"
-                              title={ticket.subject || ticket.ticket_key}
+                              to={`/tickets?ticket=${ticket.id}`}
+                              className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A] underline hover:bg-[#FFE3E0]"
+                              title={`Open ${ticket.ticket_key}`}
                             >
                               {ticket.ticket_key} · {ticket.status}
-                            </span>
+                            </Link>
                           ))}
                         </div>
                       ) : null}
