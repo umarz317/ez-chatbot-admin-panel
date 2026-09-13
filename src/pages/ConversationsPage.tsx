@@ -13,7 +13,6 @@ import {
   InboxStackIcon,
   CalendarDaysIcon,
   FunnelIcon,
-  XMarkIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ExclamationTriangleIcon,
@@ -28,7 +27,7 @@ type ConversationsPageProps = {
 const PAGE_SIZE = 20
 
 const inputClass =
-  'w-full rounded border border-[#C9CCCF] bg-white px-3 py-2.5 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]'
+  'min-w-0 w-full rounded border border-[#C9CCCF] bg-white px-3 py-2.5 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]'
 
 const primaryButtonClass =
   'inline-flex h-10 items-center justify-center rounded border border-[#008060] bg-[#008060] px-5 text-sm font-medium text-white shadow-sm transition hover:bg-[#006E52] disabled:cursor-not-allowed disabled:bg-[#008060] disabled:opacity-50'
@@ -276,52 +275,39 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
         </article>
       </div>
 
-      <form
-        className="grid grid-cols-1 gap-2 rounded-xl border border-[#E1E3E5] bg-white p-3 shadow-sm md:grid-cols-2 xl:grid-cols-[2fr_1.5fr_1fr_1fr_1.1fr_auto_auto]"
-        onSubmit={applyFilters}
-      >
-        <input
-          placeholder="Search session or message"
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-          className={inputClass}
-        />
-        <input
-          placeholder="Filter by customer email"
-          value={emailInput}
-          onChange={(event) => setEmailInput(event.target.value)}
-          className={inputClass}
-        />
-        <input
-          type="date"
-          value={fromInput}
-          onChange={(event) => setFromInput(event.target.value)}
-          className={inputClass}
-        />
-        <input
-          type="date"
-          value={toInput}
-          onChange={(event) => setToInput(event.target.value)}
-          className={inputClass}
-        />
-        <select
-          value={handoffStatusInput}
-          onChange={(event) => setHandoffStatusInput(event.target.value as 'all' | 'bot' | 'pending_agent' | 'agent_active')}
-          className={inputClass}
-        >
-          <option value="all">All handoff states</option>
-          <option value="pending_agent">Awaiting agent</option>
-          <option value="agent_active">Live agent</option>
-          <option value="bot">Bot only</option>
-        </select>
-        <button type="submit" className={`${primaryButtonClass} w-full md:w-auto`}>
-          <FunnelIcon className="-ml-0.5 mr-1.5 h-4 w-4" />
-          Apply
-        </button>
-        <button type="button" className={`${secondaryButtonClass} w-full md:w-auto`} onClick={clearFilters}>
-          <XMarkIcon className="-ml-0.5 mr-1.5 h-4 w-4" />
-          Clear
-        </button>
+      <form className="rounded-xl border border-[#E1E3E5] bg-white p-4 shadow-sm" onSubmit={applyFilters}>
+        <div className="mb-3 flex items-center gap-2">
+          <FunnelIcon className="h-4 w-4 text-[#6D7175]" />
+          <h2 className="m-0 text-sm font-semibold text-[#202223]">Filter conversations</h2>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 lg:grid-cols-12">
+          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-3 lg:col-span-5">
+            <span>Search conversations</span>
+            <input placeholder="Summary or message text" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} className={inputClass} />
+          </label>
+          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-3 lg:col-span-4">
+            <span>Customer email</span>
+            <input placeholder="Search by email address" value={emailInput} onChange={(event) => setEmailInput(event.target.value)} className={inputClass} />
+          </label>
+          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-2 lg:col-span-3">
+            <span>Chat status</span>
+            <select value={handoffStatusInput} onChange={(event) => setHandoffStatusInput(event.target.value as 'all' | 'bot' | 'pending_agent' | 'agent_active')} className={inputClass}>
+              <option value="all">All statuses</option><option value="pending_agent">Awaiting agent</option><option value="agent_active">Live agent</option><option value="bot">Bot only</option>
+            </select>
+          </label>
+          <label className="min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-2 lg:col-span-3">
+            <span>Created from</span>
+            <input type="date" value={fromInput} max={toInput || undefined} onChange={(event) => setFromInput(event.target.value)} className={inputClass} />
+          </label>
+          <label className="min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-2 lg:col-span-3">
+            <span>Created to</span>
+            <input type="date" value={toInput} min={fromInput || undefined} onChange={(event) => setToInput(event.target.value)} className={inputClass} />
+          </label>
+          <div className="col-span-2 flex items-end gap-2 sm:col-span-6 lg:col-span-6 lg:justify-end">
+            <button type="button" className={`${secondaryButtonClass} flex-1 whitespace-nowrap sm:flex-none`} onClick={clearFilters}>Reset filters</button>
+            <button type="submit" className={`${primaryButtonClass} flex-1 whitespace-nowrap sm:flex-none`}><FunnelIcon className="mr-1.5 h-4 w-4" />Apply filters</button>
+          </div>
+        </div>
       </form>
 
       {conversationsQuery.isError ? (
@@ -331,12 +317,13 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border border-[#E1E3E5] bg-white shadow-sm">
-        <div className="border-b border-[#E1E3E5] bg-[#F6F6F7] px-4 py-2 text-xs font-medium uppercase tracking-wide text-[#6D7175]">
-          Conversation list
+      <div className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="m-0 text-base font-semibold text-[#202223]">Conversations</h2>
+          <span className="text-xs text-[#6D7175]">{data?.total ?? 0} matching sessions</span>
         </div>
 
-        <div className="divide-y divide-[#E1E3E5]">
+        <div className="space-y-4">
           {conversationsQuery.isLoading
             ? Array.from({ length: 6 }).map((_, index) => (
               <div key={`loading-${index}`} className="animate-pulse px-4 py-4">
@@ -355,8 +342,8 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
           ) : null}
 
           {groupedConversations.map((group) => (
-            <div key={group.key} className="border-b border-[#E1E3E5] last:border-b-0">
-              <div className="grid grid-cols-[auto_1fr] items-start gap-3 bg-[#F9FAFB] px-4 py-3 sm:grid-cols-[auto_1fr_auto]">
+            <div key={group.key} className="overflow-hidden rounded-xl border border-[#D2D5D8] bg-white shadow-sm">
+              <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-[#E1E3E5] bg-[#F6F8F7] px-4 py-3 sm:grid-cols-[auto_1fr_auto]">
                 <div className="mt-0.5 grid h-9 w-9 place-items-center rounded-full bg-[#E3F1DF] text-xs font-semibold text-[#005B3E]">
                   {initialsFromName(group.displayName)}
                 </div>
@@ -364,7 +351,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="m-0 truncate text-sm font-semibold text-[#202223]">{group.displayName}</p>
                     <span className="rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[11px] font-medium text-[#4A5560]">
-                      {group.sessions.length} sessions
+                      {group.sessions.length} {group.sessions.length === 1 ? 'session' : 'sessions'}
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -386,14 +373,10 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                       </span>
                     ) : null}
                   </div>
-                  <p className="m-0 mt-1 truncate text-xs text-[#8C9196]">{group.email || 'No email'}</p>
+                  <p className="m-0 mt-1 break-all text-xs text-[#6D7175]">{group.email || 'No email'}</p>
                   <ModerationLabel label={group.moderationLabel} />
-                  {!group.isOnline ? (
-                    <p className="m-0 mt-1 text-[11px] text-[#8C9196]">
-                      {formatLastSeen(group.lastSeenAt)}
-                    </p>
-                  ) : null}
                 </div>
+                {!group.isOnline ? <p className="col-start-2 m-0 text-xs text-[#6D7175] sm:col-start-auto sm:text-right">{formatLastSeen(group.lastSeenAt)}</p> : null}
               </div>
 
               <div className="divide-y divide-[#E1E3E5]">
@@ -407,14 +390,14 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                     <Link
                       key={item.session_id}
                       to={`/conversations/${encodeURIComponent(item.session_id)}`}
-                      className="group block px-4 py-3 no-underline transition hover:bg-[#F6F6F7]"
+                      className="group block px-4 py-4 no-underline transition hover:bg-[#F2F7F5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#008060]"
                     >
                       <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[1fr_auto] sm:gap-3">
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <p className="m-0 truncate text-sm font-semibold text-[#202223]">{conversationTitle}</p>
+                          <p className="m-0 break-words text-sm font-semibold leading-relaxed text-[#202223] group-hover:text-[#006E52]">{conversationTitle}</p>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="rounded-full bg-[#F2F7F5] px-2 py-0.5 text-[11px] font-medium text-[#005B3E]">
-                              {item.message_count} msgs
+                              {item.message_count} {item.message_count === 1 ? 'message' : 'messages'}
                             </span>
                             {(item.open_ticket_count || 0) > 0 ? (
                               <span className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
@@ -424,21 +407,18 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                             <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${handoffBadgeClass(item.handoff.status)}`}>
                               {handoffStatusText}
                             </span>
-                            {lastMessageSourceText && lastMessageSourceText !== handoffStatusText ? (
-                              <span className="rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[11px] font-medium text-[#4A5560]">
-                                {lastMessageSourceText}
-                              </span>
-                            ) : null}
+
                           </div>
-                          <p className="m-0 mt-1 line-clamp-1 text-sm text-[#6D7175]">
+                          <p className="m-0 mt-2 line-clamp-2 break-words text-sm leading-relaxed text-[#6D7175]">
+                            {lastMessageSourceText ? <span className="font-medium text-[#4A5560]">{lastMessageSourceText}: </span> : null}
                             {item.last_message?.content || 'No messages yet.'}
                           </p>
-                          <p className="m-0 mt-1 font-mono text-[11px] text-[#8C9196]">session: {item.session_id}</p>
                         </div>
 
-                        <div className="text-left text-xs text-[#6D7175] sm:text-right">
-                          <p className="m-0">{formatLocalDate(item.created_at)}</p>
-                          <p className="m-0 mt-1">{formatLocalTime(item.created_at)}</p>
+                        <div className="flex items-center gap-2 text-xs text-[#6D7175] sm:flex-col sm:items-end sm:gap-1">
+                          <p className="m-0 whitespace-nowrap">{formatLocalDate(item.last_message?.created_at || item.created_at)}</p>
+                          <p className="m-0 whitespace-nowrap">{formatLocalTime(item.last_message?.created_at || item.created_at)}</p>
+                          <span className="font-medium text-[#006E52] sm:mt-2">Open chat →</span>
                         </div>
                       </div>
                     </Link>

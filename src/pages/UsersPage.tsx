@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop'
 import { ModerationLabel } from '../components/ModerationLabel'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -410,7 +411,7 @@ export function UsersPage({ apiKey, presence }: UsersPageProps) {
       </div>
 
       {deleteCandidateId !== null ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <ModalBackdrop>
           <div className="w-full max-w-md rounded-xl border border-[#E1E3E5] bg-white p-4 shadow-xl">
             <h3 className="m-0 text-base font-semibold text-[#202223]">Delete user?</h3>
             <p className="m-0 mt-2 text-sm text-[#6D7175]">
@@ -448,7 +449,7 @@ export function UsersPage({ apiKey, presence }: UsersPageProps) {
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       ) : null}
     </section>
   )

@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop'
 import { ModerationLabel } from '../components/ModerationLabel'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -835,7 +836,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
       ) : null}
 
       {deleteTargetMessageId !== null ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <ModalBackdrop>
           <div className="w-full max-w-md rounded-xl border border-[#E1E3E5] bg-white p-4 shadow-xl">
             <h3 className="m-0 text-base font-semibold text-[#202223]">Delete message?</h3>
             <p className="m-0 mt-2 text-sm text-[#6D7175]">
@@ -863,11 +864,11 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       ) : null}
 
       {isDeleteSessionModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <ModalBackdrop>
           <div className="w-full max-w-md rounded-xl border border-[#E1E3E5] bg-white p-4 shadow-xl">
             <h3 className="m-0 text-base font-semibold text-[#202223]">Delete entire session?</h3>
             <p className="m-0 mt-2 text-sm text-[#6D7175]">
@@ -895,11 +896,11 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       ) : null}
 
       {modalErrorMessage ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <ModalBackdrop>
           <div className="w-full max-w-md rounded-xl border border-[#E4B4B4] bg-white p-4 shadow-xl">
             <h3 className="m-0 text-base font-semibold text-[#8A1F1F]">Action failed</h3>
             <p className="m-0 mt-2 text-sm text-[#6D7175]">{modalErrorMessage}</p>
@@ -913,7 +914,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       ) : null}
     </section>
   )
