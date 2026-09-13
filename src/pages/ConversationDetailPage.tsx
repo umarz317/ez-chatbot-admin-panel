@@ -370,10 +370,13 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
 
   return (
     <section className="space-y-4 font-poppins">
-      <header className="flex flex-col justify-between gap-3 rounded-xl border border-[#E1E3E5] bg-white shadow-sm px-4 py-3 sm:flex-row sm:items-center">
+      <header className="flex flex-col gap-3 rounded-xl border border-[#E1E3E5] bg-white px-4 py-4 shadow-sm">
+        <Link to="/conversations" className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-[#006E52] no-underline hover:underline">
+          <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to inbox
+        </Link>
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="m-0 max-w-full truncate text-xl font-semibold text-[#202223]">{conversationTitle}</h1>
+          <div className="flex items-start gap-2">
+            <h1 className="m-0 min-w-0 flex-1 break-words text-xl font-semibold leading-snug text-[#202223]">{conversationTitle}</h1>
             <button
               type="button"
               onClick={() => {
@@ -381,11 +384,13 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                 setTitleDraft(conversationTitle)
               }}
               disabled={updateTitleMutation.isPending}
-              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#C9CCCF] bg-white text-[#6D7175] transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#C9CCCF] bg-white text-[#6D7175] transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50"
               title="Edit title"
             >
               <PencilSquareIcon className="h-3.5 w-3.5" />
             </button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-[#F2F7F5] px-2 py-0.5 text-[11px] font-medium text-[#005B3E]">
               {messages.length} messages
             </span>
@@ -447,7 +452,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
           <p className="m-0 mt-1 truncate text-sm text-[#6D7175]">Session: {sessionKey}</p>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid grid-cols-2 gap-2 border-t border-[#E1E3E5] pt-3 sm:flex sm:flex-wrap sm:items-center [&>button]:whitespace-nowrap">
           {handoff?.status === 'bot' ? (
             <button
               type="button"
@@ -490,13 +495,6 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
             <TrashIcon className="h-4 w-4" />
             Delete session
           </button>
-          <Link
-            className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#C9CCCF] bg-white px-4 text-sm font-medium text-[#202223] shadow-sm no-underline transition hover:bg-[#F6F6F7] sm:h-10 sm:w-fit sm:rounded-lg"
-            to="/conversations"
-          >
-            <ArrowLeftIcon className="h-4 w-4" />
-            Back to inbox
-          </Link>
         </div>
       </header>
 
