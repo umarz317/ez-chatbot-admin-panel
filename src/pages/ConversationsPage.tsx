@@ -85,6 +85,7 @@ function messageSourceLabel(origin: string | null | undefined, sender: string | 
 export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) {
   const [page, setPage] = useState(1)
   const [searchInput, setSearchInput] = useState('')
+  const [showFilters, setShowFilters] = useState(false)
   const [emailInput, setEmailInput] = useState('')
   const [fromInput, setFromInput] = useState('')
   const [toInput, setToInput] = useState('')
@@ -207,6 +208,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    setShowFilters(false)
     setPage(1)
       setFilters({
         q: searchInput.trim(),
@@ -275,17 +277,19 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
         </article>
       </div>
 
-      <form className="rounded-xl border border-[#E1E3E5] bg-white p-4 shadow-sm" onSubmit={applyFilters}>
-        <div className="mb-3 flex items-center gap-2">
-          <FunnelIcon className="h-4 w-4 text-[#6D7175]" />
-          <h2 className="m-0 text-sm font-semibold text-[#202223]">Filter conversations</h2>
+      <form className="rounded-xl border border-[#E1E3E5] bg-white p-2.5 shadow-sm" onSubmit={applyFilters}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input aria-label="Search conversations" placeholder="Search conversations…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} className={`${inputClass} !w-auto min-w-[140px] flex-1`} />
+          <button type="button" aria-expanded={showFilters} aria-controls="inbox-filters" className={`${secondaryButtonClass} !px-3`} onClick={() => setShowFilters(!showFilters)}>
+            <FunnelIcon className="mr-1.5 h-4 w-4" />Filters
+            {[filters.userEmail, filters.fromDate, filters.toDate, filters.handoffStatus !== 'all'].filter(Boolean).length > 0 ? <span className="ml-1.5 rounded-full bg-[#E3F1DF] px-1.5 text-xs text-[#005B3E]">{[filters.userEmail, filters.fromDate, filters.toDate, filters.handoffStatus !== 'all'].filter(Boolean).length}</span> : null}
+          </button>
+          <button type="submit" className={`${primaryButtonClass} !px-3`}>Apply</button>
+          {filters.q || filters.userEmail || filters.fromDate || filters.toDate || filters.handoffStatus !== 'all' ? <button type="button" className="px-1 text-xs text-[#6D7175] underline" onClick={clearFilters}>Reset</button> : null}
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 lg:grid-cols-12">
-          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-3 lg:col-span-5">
-            <span>Search conversations</span>
-            <input placeholder="Summary or message text" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} className={inputClass} />
-          </label>
-          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-3 lg:col-span-4">
+        <div id="inbox-filters" hidden={!showFilters}>
+        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#E1E3E5] pt-3 sm:grid-cols-6 lg:grid-cols-12">
+          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-3 lg:col-span-3">
             <span>Customer email</span>
             <input placeholder="Search by email address" value={emailInput} onChange={(event) => setEmailInput(event.target.value)} className={inputClass} />
           </label>
@@ -303,10 +307,7 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
             <span>Created to</span>
             <input type="date" value={toInput} min={fromInput || undefined} onChange={(event) => setToInput(event.target.value)} className={inputClass} />
           </label>
-          <div className="col-span-2 flex items-end gap-2 sm:col-span-6 lg:col-span-6 lg:justify-end">
-            <button type="button" className={`${secondaryButtonClass} flex-1 whitespace-nowrap sm:flex-none`} onClick={clearFilters}>Reset filters</button>
-            <button type="submit" className={`${primaryButtonClass} flex-1 whitespace-nowrap sm:flex-none`}><FunnelIcon className="mr-1.5 h-4 w-4" />Apply filters</button>
-          </div>
+        </div>
         </div>
       </form>
 
