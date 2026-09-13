@@ -516,7 +516,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
       ) : null}
 
       {threadQuery.data ? (
-        <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
+        <div className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
           <aside className="space-y-3">
             <article className="rounded-xl border border-[#E1E3E5] bg-white shadow-sm p-4">
               <div className="flex items-start gap-3">
@@ -530,12 +530,12 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
               </div>
 
               <dl className="mt-4 space-y-2.5 text-sm">
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                  <dt className="flex items-center gap-1.5 text-[#6D7175]">
-                    <ClockIcon className="h-3.5 w-3.5" />
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <dt className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[#6D7175]">
+                    <ClockIcon className="h-3.5 w-3.5 shrink-0" />
                     Last Seen
                   </dt>
-                  <dd className="m-0 text-[#202223] sm:text-right">{isOnline ? 'Online now' : formatLastSeen(lastSeenAt)}</dd>
+                  <dd className="m-0 ml-auto whitespace-nowrap text-right text-[#202223]">{isOnline ? 'Online now' : formatLastSeen(lastSeenAt)}</dd>
                 </div>
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <dt className="flex items-center gap-1.5 text-[#6D7175]">
