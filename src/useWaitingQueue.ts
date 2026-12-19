@@ -28,21 +28,36 @@ export function waitStart(chat: AdminConversation) {
   return parseApiDate(recoveredFailureAt(chat) || chat.handoff.requested_at || chat.created_at)?.getTime() ?? 0
 }
 
+export function isSpam(chat: AdminConversation) {
+  return chat.user.moderation_label === 'marketing_spam'
+}
+
+async function fetchGroup(apiKey: string, filters: typeof emptyFilters, spam: boolean) {
+  const chats: AdminConversation[] = []
+  for (let page = 1; ; page++) {
+    const result = await fetchAdminConversations(apiKey, {
+      ...filters, page, limit: 100, handoffStatus: spam ? 'all' : 'pending_agent', spam: spam ? 'only' : 'exclude',
+    })
+    chats.push(...result.items.filter(chat => isSpam(chat) === spam))
+    if (page >= result.total_pages) break
+  }
+  // The API orders by creation date. Only Waiting uses the time of the handoff.
+  return spam ? chats : chats.sort((a, b) => waitStart(a) - waitStart(b))
+}
+
 export function useWaitingQueue(apiKey: string, filters = emptyFilters) {
   return useQuery({
     queryKey: ['admin-conversations', apiKey, 'waiting', filters],
-    queryFn: async () => {
-      // Sort the entire waiting queue, since the API paginates by chat creation date.
-      const chats: AdminConversation[] = []
-      for (let page = 1; ; page++) {
-        const result = await fetchAdminConversations(apiKey, {
-          ...filters, page, limit: 100, handoffStatus: 'pending_agent',
-        })
-        chats.push(...result.items)
-        if (page >= result.total_pages) break
-      }
-      return chats.sort((a, b) => waitStart(a) - waitStart(b))
-    },
+    queryFn: () => fetchGroup(apiKey, filters, false),
+    refetchInterval: 60_000,
+  })
+}
+
+export function useSpamChats(apiKey: string, filters: typeof emptyFilters, enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin-conversations', apiKey, 'spam', filters],
+    queryFn: () => fetchGroup(apiKey, filters, true),
+    enabled,
     refetchInterval: 60_000,
   })
 }

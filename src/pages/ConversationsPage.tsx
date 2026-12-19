@@ -11,12 +11,12 @@ import { SupportStats } from '../components/SupportStats'
 import { ModerationLabel } from '../components/ModerationLabel'
 import type { AdminPresenceState } from '../presence/useAdminPresence'
 import type { AdminConversation } from '../types'
-import { emptyFilters, unreadActivity, useWaitingQueue, waitStart } from '../useWaitingQueue'
+import { emptyFilters, isSpam, unreadActivity, useSpamChats, useWaitingQueue, waitStart } from '../useWaitingQueue'
 import { formatLocalDate, formatLocalLastSeen, formatLocalTime, parseApiDate } from '../utils/datetime'
 import { ConversationDetailPage } from './ConversationDetailPage'
 
 const tabs = [
-  ['all', 'All'], ['pending_agent', 'Waiting'], ['agent_active', 'Live'], ['bot', 'Bot'],
+  ['all', 'All'], ['pending_agent', 'Waiting'], ['agent_active', 'Live'], ['bot', 'Bot'], ['spam', 'Spam'],
 ] as const
 const field = 'w-full min-w-0 rounded-lg border border-[#C9CCCF] bg-white px-2.5 py-2 text-sm focus:outline-[#008060]'
 const iconButton = 'grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[#475451] hover:bg-[#EDF3F1] disabled:opacity-30'
@@ -67,11 +67,15 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
   }, [])
 
   const waiting = status === 'pending_agent'
+  const spam = status === 'spam'
+  const spamChats = useSpamChats(apiKey, filters, spam)
   const queue = useWaitingQueue(apiKey, waiting ? filters : emptyFilters)
   const conversations = useQuery({
     queryKey: ['admin-conversations', apiKey, status, page, filters],
-    queryFn: () => fetchAdminConversations(apiKey, { ...filters, handoffStatus: status, page, limit: 20 }),
-    enabled: !waiting,
+    queryFn: () => fetchAdminConversations(apiKey, {
+      ...filters, handoffStatus: spam ? 'all' : status, spam: 'exclude', page, limit: 20,
+    }),
+    enabled: !waiting && !spam,
     refetchInterval: 60_000,
   })
   const { data: stats } = useQuery({
@@ -79,9 +83,10 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
     queryFn: () => fetchAdminStats(apiKey),
   })
   const online = presence.isConnected ? presence.onlineUsersCount : stats?.online_users_current
-  const rows = waiting ? queue.data : conversations.data?.items
-  const { error, isLoading } = waiting ? queue : conversations
-  const totalPages = waiting ? 1 : conversations.data?.total_pages ?? 1
+  const group = waiting ? queue : spam ? spamChats : null
+  const rows = group ? group.data : conversations.data?.items.filter(chat => !isSpam(chat))
+  const { error, isLoading } = group ?? conversations
+  const totalPages = group ? 1 : conversations.data?.total_pages ?? 1
   const next = queue.data?.[0]
   const hasFilters = Object.values(filters).some(Boolean)
   const soundLabel = presence.soundEnabled ? 'Mute notifications' : 'Enable notification sounds'
@@ -133,10 +138,10 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
               </div>
             )}
           </form>
-          <div className="mt-1 flex justify-between gap-2">
+          <div className="mt-1 flex justify-between gap-1 overflow-x-auto">
             {tabs.map(([value, label]) => (
               <button key={value} aria-pressed={status === value} onClick={() => { setStatus(value); setPage(1) }}
-                className="flex items-center gap-1.5 border-b-2 border-transparent px-1 py-3 text-sm font-medium text-[#626D6A] hover:text-[#006E52] aria-pressed:border-[#008060] aria-pressed:text-[#006E52]">
+                className="flex shrink-0 items-center gap-1 border-b-2 border-transparent px-0.5 py-3 text-[13px] font-medium text-[#626D6A] hover:text-[#006E52] aria-pressed:border-[#008060] aria-pressed:text-[#006E52]">
                 {label}
                 {value === 'pending_agent' && <span className="rounded bg-[#FFF0D6] px-1.5 text-xs tabular-nums text-[#8B480A]">{queue.data?.length ?? '–'}</span>}
               </button>
@@ -151,11 +156,11 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
             const name = nameOf(chat)
             const live = presence.getPresenceForUser(chat.user)
             const isOnline = live?.is_online ?? chat.is_online
-            const pending = chat.handoff.status === 'pending_agent'
+            const pending = !spam && chat.handoff.status === 'pending_agent'
             const last = chat.last_message
             const time = last?.created_at || chat.created_at
             const today = parseApiDate(time)?.toDateString() === new Date(now).toDateString()
-            const unread = unreadActivity(chat.handoff, last) > (read[chat.session_id] || 0)
+            const unread = !spam && unreadActivity(chat.handoff, last) > (read[chat.session_id] || 0)
             const active = sessionKey === chat.session_id
             return (
               <Link key={chat.session_id} to={chatPath(chat)} aria-current={active ? 'page' : undefined}
@@ -176,17 +181,17 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
                     {last?.origin === 'admin' && 'Agent · '}{last?.content || 'No messages'}
                   </p>
                   <div className="flex items-center gap-2 text-xs text-[#68726F]">
-                    <span className={pending ? 'shrink-0 rounded-full bg-[#FFF0D6] px-2 py-0.5 font-medium text-[#85470B]' : chat.handoff.status === 'agent_active' ? 'font-medium text-[#006E52]' : ''}>
+                    {!spam && <span className={pending ? 'shrink-0 rounded-full bg-[#FFF0D6] px-2 py-0.5 font-medium text-[#85470B]' : chat.handoff.status === 'agent_active' ? 'font-medium text-[#006E52]' : ''}>
                       {pending ? 'Waiting' : chat.handoff.status === 'agent_active' ? 'Live' : 'Bot'}
-                    </span>
-                    {chat.handoff.status !== 'bot' && chat.handoff.reason === 'Team follow-up' && (
+                    </span>}
+                    {!spam && chat.handoff.status !== 'bot' && chat.handoff.reason === 'Team follow-up' && (
                       <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[#B42318]">
                         <ExclamationTriangleIcon aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2} />
                         AI failure
                       </span>
                     )}
                     <span className="truncate">{chat.title || 'Untitled chat'}</span>
-                    <ModerationLabel label={chat.user.moderation_label} />
+                    {!spam && <ModerationLabel label={chat.user.moderation_label} />}
                     {!!chat.open_ticket_count && <span className="shrink-0 text-[#A0151A]">{chat.open_ticket_count} open</span>}
                   </div>
                 </div>
@@ -208,7 +213,9 @@ export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) 
         <div className="hidden flex-col items-center justify-center gap-12 overflow-y-auto bg-[#F8FAF9] p-6 md:flex">
           <div className="flex max-w-full flex-col items-center gap-3">
             <InboxIcon className="h-10 w-10 text-[#008060]" />
-            {next ? (
+            {spam ? (
+              <h2 className="text-lg font-semibold">Spam{rows && <span className="ml-2 font-normal text-[#626D6A]">{rows.length}</span>}</h2>
+            ) : next ? (
               <>
                 <p className="text-sm text-[#52645E]">Next in line · Waiting {waitDuration(next, now)}</p>
                 <h2 className="max-w-full truncate text-2xl font-semibold">{nameOf(next)}</h2>

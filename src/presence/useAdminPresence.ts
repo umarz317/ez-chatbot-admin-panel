@@ -95,14 +95,14 @@ export function useAdminPresence(authToken: string): AdminPresenceState {
       }))
     }
 
-    const handleConversationEvent = ({ event, session_id }: { event: string; session_id: string }) => {
+    const handleConversationEvent = ({ event, session_id, moderation_label }: { event: string; session_id: string; moderation_label?: string }) => {
       client.invalidateQueries({ queryKey: ['admin-conversation-thread', authToken, session_id] })
       if (event === 'offline_email_updated') return
       client.invalidateQueries({ queryKey: ['admin-conversations', authToken] })
       client.invalidateQueries({ queryKey: ['admin-users', authToken] })
       client.invalidateQueries({ queryKey: ['admin-user-sessions', authToken] })
       client.invalidateQueries({ queryKey: ['admin-stats', authToken] })
-      if (event === 'handoff_requested' || event === 'handoff_customer_message') notify()
+      if (moderation_label !== 'marketing_spam' && (event === 'handoff_requested' || event === 'handoff_customer_message')) notify()
     }
 
     socket.on('connect', handleConnect)

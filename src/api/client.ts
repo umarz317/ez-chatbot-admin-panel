@@ -188,6 +188,7 @@ export function fetchAdminConversations(
     fromDate: string
     toDate: string
     handoffStatus: 'all' | 'bot' | 'pending_agent' | 'agent_active'
+    spam?: 'exclude' | 'only'
   },
 ): Promise<AdminConversationsResponse> {
   return adminFetch<AdminConversationsResponse>('/api/admin/conversations', apiKey, {
@@ -198,6 +199,7 @@ export function fetchAdminConversations(
     from: params.fromDate,
     to: params.toDate,
     handoff_status: params.handoffStatus,
+    spam: params.spam,
   })
 }
 

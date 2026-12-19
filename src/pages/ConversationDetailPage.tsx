@@ -1,3 +1,5 @@
+import { BlockDialog } from '../components/BlockDialog'
+import { RecordDialog } from '../components/RecordList'
 import { ImagePreview } from '../components/ImagePreview'
 import { QuickReplies } from '../components/QuickReplies'
 import { ModalBackdrop } from '../components/ModalBackdrop'
@@ -5,11 +7,12 @@ import { ModerationLabel } from '../components/ModerationLabel'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
-import { fetchConversationMessages, createAdminMessage, editAdminMessage, deleteAdminMessage, deleteAdminConversation, updateAdminConversationTitle, updateAdminConversationHandoff } from '../api/client'
+import { fetchAdminBlocks, fetchConversationMessages, createAdminMessage, editAdminMessage, deleteAdminMessage, deleteAdminConversation, updateAdminConversationTitle, updateAdminConversationHandoff } from '../api/client'
 import type { AdminPresenceState } from '../presence/useAdminPresence'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeftIcon,
+  ArrowUturnLeftIcon,
   PhoneIcon,
   CalendarIcon,
   FingerPrintIcon,
@@ -22,6 +25,7 @@ import {
   PaperAirplaneIcon,
   LifebuoyIcon,
   InformationCircleIcon,
+  NoSymbolIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline'
 import { useEffect, useRef, useState } from 'react'
@@ -180,6 +184,32 @@ function MarkdownMessage({ content }: { content: string }) {
   )
 }
 
+function ChatBlockButton({ apiKey, email }: { apiKey: string; email: string }) {
+  const [open, setOpen] = useState(false)
+  const blocks = useQuery({
+    queryKey: ['admin-blocks', apiKey, 'email', email],
+    queryFn: () => fetchAdminBlocks(apiKey, { q: email, type: 'email', page: 1 }),
+  })
+  const block = blocks.data?.items.find(item => item.identity_key === 'email:' + email)
+  const label = block ? 'Unblock' : 'Block'
+  const close = () => setOpen(false)
+
+  return (
+    <>
+      <button type="button" title={blocks.isError ? 'Retry checking block status' : label + ' ' + email}
+        disabled={blocks.isPending} onClick={() => blocks.isError ? blocks.refetch() : setOpen(true)}
+        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm font-medium text-[#A0151A] hover:bg-[#FFF5F5] disabled:opacity-50">
+        <NoSymbolIcon className="h-4 w-4" />
+        {blocks.isError ? 'Retry' : label}
+      </button>
+      {open && <BlockDialog apiKey={apiKey} fixedEmail onClose={close} onSuccess={close}
+        initial={block ? { kind: 'remove', block } : {
+          kind: 'create', draft: { type: 'email', value: email, label: 'manual_block', reason: '' },
+        }} />}
+    </>
+  )
+}
+
 export function ConversationDetailPage({ apiKey, presence, onRead }: ConversationDetailPageProps) {
   const { sessionKey = '' } = useParams<{ sessionKey: string }>()
   const navigate = useNavigate()
@@ -196,6 +226,7 @@ export function ConversationDetailPage({ apiKey, presence, onRead }: Conversatio
 
   const queryClient = useQueryClient()
   const [showDetails, setShowDetails] = useState(false)
+  const [confirmReturn, setConfirmReturn] = useState(false)
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null)
   const [editContent, setEditContent] = useState('')
   const [newMessage, setNewMessage] = useState('')
@@ -300,17 +331,22 @@ export function ConversationDetailPage({ apiKey, presence, onRead }: Conversatio
 
   const handoffMutation = useMutation({
     mutationFn: (action: 'accept' | 'take_over' | 'end') => updateAdminConversationHandoff(apiKey, sessionKey, action),
-    onSuccess: () => {
+    onSuccess: ({ session }) => {
+      setConfirmReturn(false)
+      queryClient.setQueryData<AdminConversationThreadResponse>(['admin-conversation-thread', apiKey, sessionKey],
+        thread => thread && { ...thread, session: { ...thread.session, handoff: session.handoff } })
       queryClient.invalidateQueries({ queryKey: ['admin-conversation-thread', apiKey, sessionKey] })
       queryClient.invalidateQueries({ queryKey: ['admin-conversations', apiKey] })
     },
-    onError: (err: Error) => {
-      setModalErrorMessage(`Failed to update handoff: ${err.message}`)
+    onError: (err: Error, action) => {
+      if (action !== 'end') setModalErrorMessage(`Failed to update handoff: ${err.message}`)
     }
   })
 
   const session = threadQuery.data?.session
   const handoff = session?.handoff
+  const waiting = handoff?.status === 'pending_agent'
+  const returning = handoffMutation.isPending && handoffMutation.variables === 'end'
   const messages = threadQuery.data?.messages || []
   const sessionTickets = threadQuery.data?.tickets || []
   const openTicketCount = session?.open_ticket_count || 0
@@ -372,7 +408,7 @@ export function ConversationDetailPage({ apiKey, presence, onRead }: Conversatio
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col bg-[#F6F8F7]">
-      <header className="flex shrink-0 items-center gap-2 border-b border-[#DDE3E1] bg-white px-3 py-3 md:px-5">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#DDE3E1] bg-white px-3 py-3 md:px-5">
         <Link to="/conversations" aria-label="Back to inbox" className="rounded-lg p-1.5 text-[#006E52] hover:bg-[#F6F6F7] md:hidden">
           <ArrowLeftIcon className="h-5 w-5" />
         </Link>
@@ -383,20 +419,38 @@ export function ConversationDetailPage({ apiKey, presence, onRead }: Conversatio
                 <h2 className="truncate font-semibold" title={userName}>{userName}</h2>
                 <span title={isOnline ? 'Online' : formatLocalLastSeen(lastSeenAt)} className={`h-2 w-2 shrink-0 rounded-full ${isOnline ? 'bg-[#009B75]' : 'bg-[#B3BAB8]'}`} />
               </div>
-              <p className="mt-0.5 truncate text-xs text-[#626D6A]" title={conversationTitle}>
-                {handoff.status !== 'bot' && automatic && <span className="font-medium text-[#99510A]">AI failure · </span>}
-                {conversationTitle}
+              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#626D6A]">
+                <span role="status" className={`shrink-0 font-medium ${waiting ? 'text-[#99510A]' : handoff.status === 'agent_active' ? 'text-[#006E52]' : ''}`}>
+                  {waiting ? 'Waiting' : handoff.status === 'agent_active' ? 'Live agent' : 'Bot'}
+                </span>
+                <span className="truncate" title={conversationTitle}>
+                  · {handoff.status !== 'bot' && automatic && <span className="font-medium text-[#99510A]">AI failure · </span>}
+                  {conversationTitle}
+                </span>
               </p>
             </div>
-            <button
-              onClick={() => handoffMutation.mutate(handoff.status === 'bot' ? 'take_over' : handoff.status === 'pending_agent' ? 'accept' : 'end')}
-              disabled={handoffMutation.isPending}
-              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50 ${handoff.status === 'agent_active'
-                ? 'border border-[#C9CCCF] hover:bg-[#F6F6F7]'
-                : 'bg-[#008060] text-white hover:bg-[#006E52]'}`}
-            >
-              {handoffMutation.isPending ? 'Updating…' : handoff.status === 'bot' ? 'Take over' : handoff.status === 'pending_agent' ? 'Accept chat' : 'Return to bot'}
-            </button>
+            <div className="flex items-center gap-2 max-[600px]:order-last max-[600px]:w-full md:max-lg:order-last md:max-lg:w-full">
+              {handoff.status !== 'bot' && (
+                <button type="button" disabled={handoffMutation.isPending}
+                  onClick={() => { handoffMutation.reset(); setConfirmReturn(true) }}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C9CCCF] px-3 text-sm font-medium hover:bg-[#F6F6F7] disabled:opacity-50">
+                  <ArrowUturnLeftIcon className="h-4 w-4" />
+                  Return to bot
+                </button>
+              )}
+              {handoff.status !== 'agent_active' && (
+                <button type="button" disabled={handoffMutation.isPending}
+                  onClick={() => handoffMutation.mutate(waiting ? 'accept' : 'take_over')}
+                  className="h-10 flex-1 whitespace-nowrap rounded-lg bg-[#008060] px-3 text-sm font-medium text-white hover:bg-[#006E52] disabled:opacity-50">
+                  {handoffMutation.isPending && !returning ? (waiting ? 'Accepting…' : 'Taking over…') : waiting ? 'Accept chat' : 'Take over'}
+                </button>
+              )}
+            </div>
+            {session.user.email && (
+              <div className="min-[601px]:max-md:border-l min-[601px]:max-md:pl-2 lg:border-l lg:pl-2">
+                <ChatBlockButton apiKey={apiKey} email={session.user.email.trim().toLowerCase()} />
+              </div>
+            )}
             <button title="Chat details" aria-label="Chat details" onClick={() => setShowDetails(true)} className="rounded-lg p-1.5 text-[#52645E] hover:bg-[#F6F6F7]">
               <InformationCircleIcon className="h-6 w-6" />
             </button>
@@ -418,6 +472,23 @@ export function ConversationDetailPage({ apiKey, presence, onRead }: Conversatio
           <span>{(threadQuery.error as Error).message}</span>
         </div>
       ) : null}
+
+      {confirmReturn && handoff && handoff.status !== 'bot' && (
+        <RecordDialog title="Return to bot?" pending={returning} onClose={() => setConfirmReturn(false)}>
+          <p className="text-sm"><strong className="break-words">{userName}</strong> will see this message in the chat.</p>
+          <blockquote className="mt-3 rounded-lg bg-[#F2F7F5] p-3 text-sm leading-relaxed text-[#344A42]">
+            The live-agent handoff has ended. The assistant is available again in this chat.
+          </blockquote>
+          {handoffMutation.error && <p role="alert" className="mt-3 text-sm text-[#A0151A]">{handoffMutation.error.message}</p>}
+          <div className="mt-5 flex justify-end gap-2 text-sm font-medium">
+            <button disabled={returning} className="rounded-lg px-3 py-2 hover:bg-[#F6F6F7]" onClick={() => setConfirmReturn(false)}>Cancel</button>
+            <button disabled={returning} className="rounded-lg bg-[#008060] px-3 py-2 text-white hover:bg-[#006E52] disabled:opacity-50"
+              onClick={() => handoffMutation.mutate('end')}>
+              {returning ? 'Returning…' : 'Return to bot'}
+            </button>
+          </div>
+        </RecordDialog>
+      )}
 
       {showDetails && (
         <ModalBackdrop>
@@ -595,12 +666,6 @@ export function ConversationDetailPage({ apiKey, presence, onRead }: Conversatio
               ) : null}
             </article>
             <div className="flex flex-wrap justify-between gap-2">
-              {handoff?.status === 'pending_agent' && (
-                <button onClick={() => handoffMutation.mutate('end')} disabled={handoffMutation.isPending}
-                  className="rounded-lg border border-[#C9CCCF] bg-white px-3 py-2 text-sm font-medium hover:bg-[#F6F6F7]">
-                  Return to bot
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setIsDeleteSessionModalOpen(true)}

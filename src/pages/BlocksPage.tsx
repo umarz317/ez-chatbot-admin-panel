@@ -1,22 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { EnvelopeIcon, GlobeAltIcon, PencilSquareIcon, PlusIcon, ShieldExclamationIcon } from '@heroicons/react/24/outline'
+import { useQuery } from '@tanstack/react-query'
+import { EnvelopeIcon, GlobeAltIcon, PencilSquareIcon, PlusIcon } from '@heroicons/react/24/outline'
 
-import { createAdminBlock, fetchAdminBlocks, removeAdminBlock } from '../api/client'
+import { fetchAdminBlocks } from '../api/client'
+import { BlockDialog, type BlockAction } from '../components/BlockDialog'
 import { ModerationLabel } from '../components/ModerationLabel'
 import { ListSearch, ListState, Pagination, RecordDialog } from '../components/RecordList'
 import type { AdminBlock } from '../types'
 import { useListNavigation } from '../useListNavigation'
 import { formatLocalDateTime, parseApiDate } from '../utils/datetime'
 
-const field = 'mt-1 w-full rounded-lg border border-[#C9CCCF] bg-white px-3 py-2 text-sm font-normal focus:outline-[#008060] disabled:bg-[#F6F6F7]'
 const button = 'rounded-lg border border-[#C9CCCF] bg-white px-3 py-2 text-sm font-medium text-[#202223] hover:bg-[#F6F6F7] disabled:opacity-50'
 const primary = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#008060] px-3 py-2 text-sm font-medium text-white hover:bg-[#006E52] disabled:opacity-50'
 const types = [['all', 'All'], ['email', 'Emails'], ['ip', 'IP addresses']] as const
-
-type BlockDraft = Pick<AdminBlock, 'type' | 'value' | 'reason' | 'label'>
-type Action = { kind: 'create' | 'edit'; draft: BlockDraft } | { kind: 'remove'; block: AdminBlock }
 
 const PAGE_SIZE = 50
 
@@ -44,10 +41,9 @@ function groupBlocks(blocks: AdminBlock[]) {
 export function BlocksPage({ apiKey }: { apiKey: string }) {
   const { params, page: requestedPage, search, queryText, filter, setPage } = useListNavigation()
   const type = types.find(([key]) => key === params.get('type'))?.[0] || 'all'
-  const [action, setAction] = useState<Action | null>(null)
+  const [action, setAction] = useState<BlockAction | null>(null)
   const [picker, setPicker] = useState<{ kind: 'edit' | 'remove'; group: AdminBlock[] } | null>(null)
   const [notice, setNotice] = useState('')
-  const client = useQueryClient()
   const query = useQuery({
     queryKey: ['admin-blocks', apiKey],
     queryFn: async () => {
@@ -68,29 +64,18 @@ export function BlocksPage({ apiKey }: { apiKey: string }) {
   const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE))
   const page = Math.min(requestedPage, pages)
   const items = groups.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  const mutation = useMutation({
-    mutationFn: async (change: Action) => {
-      if (change.kind === 'remove') return removeAdminBlock(apiKey, change.block.identity_key)
-      const { type, value, reason, label } = change.draft
-      return createAdminBlock(apiKey, { type, value: value.trim(), reason: reason.trim(), label })
-    },
-    onSuccess: (_, change) => {
-      setAction(null)
-      if (change.kind === 'remove') {
-        setNotice(`Unblocked ${change.block.value}.`)
-      } else {
-        setNotice(`${change.kind === 'edit' ? 'Updated' : 'Blocked'} ${change.draft.value.trim()}.`)
-        if (change.kind === 'create') filter({ q: '', type: '', email: '' })
-      }
-      for (const key of ['admin-blocks', 'admin-users', 'admin-conversations', 'admin-conversation-thread', 'admin-user-sessions']) {
-        client.invalidateQueries({ queryKey: [key, apiKey] })
-      }
-    },
-  })
+  function saved(change: BlockAction) {
+    setAction(null)
+    if (change.kind === 'remove') {
+      setNotice(`Unblocked ${change.block.value}.`)
+    } else {
+      setNotice(`${change.kind === 'edit' ? 'Updated' : 'Blocked'} ${change.draft.value.trim()}.`)
+      if (change.kind === 'create') filter({ q: '', type: '', email: '' })
+    }
+  }
 
-  function open(change: Action) {
+  function open(change: BlockAction) {
     setNotice('')
-    mutation.reset()
     setAction(change)
   }
 
@@ -98,16 +83,6 @@ export function BlocksPage({ apiKey }: { apiKey: string }) {
     if (group.length > 1) return setPicker({ kind, group })
     setPicker(null)
     open(kind === 'edit' ? { kind, draft: group[0] } : { kind, block: group[0] })
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (action && !mutation.isPending) mutation.mutate(action)
-  }
-
-  const draft = action && action.kind !== 'remove' ? action.draft : null
-  function edit(values: Partial<BlockDraft>) {
-    if (action && action.kind !== 'remove') setAction({ ...action, draft: { ...action.draft, ...values } })
   }
 
   return (
@@ -198,43 +173,7 @@ export function BlocksPage({ apiKey }: { apiKey: string }) {
         </RecordDialog>
       )}
       {action && (
-        <RecordDialog title={action.kind === 'remove' ? 'Unblock address?' : action.kind === 'edit' ? 'Edit block' : 'Block address'}
-          pending={mutation.isPending} onClose={() => setAction(null)}>
-          <form onSubmit={submit} className="space-y-4 text-sm">
-            {action.kind === 'remove' && (
-              <p className="break-words">Allow access for <strong>{action.block.value}</strong>? Other restrictions and past chat labels will stay in place.</p>
-            )}
-            {draft && (
-              <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3 font-medium">
-                {action.kind === 'create' && <label className="block">Type
-                  <select className={field} value={draft.type} onChange={e => edit({ type: e.target.value as AdminBlock['type'], value: '' })}>
-                    <option value="email">Email address</option><option value="ip">IP address</option>
-                  </select>
-                </label>}
-                <label className="block">{draft.type === 'email' ? 'Email address' : 'Public IP address'}
-                  <input required disabled={action.kind === 'edit'} type={draft.type === 'email' ? 'email' : 'text'} className={field}
-                    value={draft.value} onChange={e => edit({ value: e.target.value })} />
-                </label>
-                <label className="block">Label
-                  <select className={field} value={draft.label} onChange={e => edit({ label: e.target.value as AdminBlock['label'] })}>
-                    <option value="manual_block">Manually flagged</option><option value="marketing_spam">Marketing / spam</option>
-                  </select>
-                </label>
-                <label className="block">Reason
-                  <textarea required maxLength={1000} rows={3} className={field} value={draft.reason} onChange={e => edit({ reason: e.target.value })} />
-                </label>
-              </fieldset>
-            )}
-            {mutation.error && <p role="alert" className="text-[#A0151A]">{mutation.error.message}</p>}
-            <div className="flex justify-end gap-2">
-              <button type="button" disabled={mutation.isPending} className={button} onClick={() => setAction(null)}>Cancel</button>
-              <button disabled={mutation.isPending || !!draft && (!draft.value.trim() || !draft.reason.trim())} className={primary}>
-                {action.kind === 'create' && <ShieldExclamationIcon className="h-4 w-4" />}
-                {mutation.isPending ? 'Saving…' : action.kind === 'remove' ? 'Unblock' : action.kind === 'edit' ? 'Save changes' : 'Block address'}
-              </button>
-            </div>
-          </form>
-        </RecordDialog>
+        <BlockDialog apiKey={apiKey} initial={action} onClose={() => setAction(null)} onSuccess={saved} />
       )}
     </section>
   )
