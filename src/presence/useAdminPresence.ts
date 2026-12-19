@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useChatSound } from './useChatSound'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { io } from 'socket.io-client'
 
 import { API_BASE_URL } from '../config'
@@ -30,16 +32,21 @@ function keyForUser(user: AdminUser | null | undefined): string | null {
 }
 
 export type AdminPresenceState = {
+  soundEnabled: boolean
+  toggleSound: () => void
   isConnected: boolean
   onlineUsersCount: number
-  conversationEventsVersion: number
   getPresenceForUser: (user: AdminUser | null | undefined) => UserPresence | null
 }
 
 export function useAdminPresence(authToken: string): AdminPresenceState {
+  const client = useQueryClient()
+  const sound = useChatSound()
+  const notify = useEffectEvent(() => {
+    if (sound.enabled) sound.play()
+  })
   const [isConnected, setIsConnected] = useState(false)
   const [presenceByUserKey, setPresenceByUserKey] = useState<Record<string, UserPresence>>({})
-  const [conversationEventsVersion, setConversationEventsVersion] = useState(0)
 
   useEffect(() => {
     if (!authToken) {
@@ -56,6 +63,10 @@ export function useAdminPresence(authToken: string): AdminPresenceState {
 
     const handleConnect = () => {
       setIsConnected(true)
+      client.invalidateQueries({ queryKey: ['admin-conversations', authToken] })
+      client.invalidateQueries({ queryKey: ['admin-users', authToken] })
+      client.invalidateQueries({ queryKey: ['admin-user-sessions', authToken] })
+      client.invalidateQueries({ queryKey: ['admin-conversation-thread', authToken] })
     }
 
     const handleDisconnect = () => {
@@ -84,8 +95,14 @@ export function useAdminPresence(authToken: string): AdminPresenceState {
       }))
     }
 
-    const handleConversationEvent = () => {
-      setConversationEventsVersion((previous) => previous + 1)
+    const handleConversationEvent = ({ event, session_id }: { event: string; session_id: string }) => {
+      client.invalidateQueries({ queryKey: ['admin-conversation-thread', authToken, session_id] })
+      if (event === 'offline_email_updated') return
+      client.invalidateQueries({ queryKey: ['admin-conversations', authToken] })
+      client.invalidateQueries({ queryKey: ['admin-users', authToken] })
+      client.invalidateQueries({ queryKey: ['admin-user-sessions', authToken] })
+      client.invalidateQueries({ queryKey: ['admin-stats', authToken] })
+      if (event === 'handoff_requested' || event === 'handoff_customer_message') notify()
     }
 
     socket.on('connect', handleConnect)
@@ -105,18 +122,18 @@ export function useAdminPresence(authToken: string): AdminPresenceState {
       socket.disconnect()
       setIsConnected(false)
       setPresenceByUserKey({})
-      setConversationEventsVersion(0)
     }
-  }, [authToken])
+  }, [authToken, client])
 
   const onlineUsersCount = useMemo(() => {
     return Object.values(presenceByUserKey).filter((presence) => presence.is_online).length
   }, [presenceByUserKey])
 
   return {
+    soundEnabled: sound.enabled,
+    toggleSound: sound.toggle,
     isConnected,
     onlineUsersCount,
-    conversationEventsVersion,
     getPresenceForUser: (user: AdminUser | null | undefined) => {
       const userKey = keyForUser(user)
       if (!userKey) {

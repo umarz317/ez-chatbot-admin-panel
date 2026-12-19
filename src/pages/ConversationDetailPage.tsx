@@ -1,3 +1,5 @@
+import { ImagePreview } from '../components/ImagePreview'
+import { QuickReplies } from '../components/QuickReplies'
 import { ModalBackdrop } from '../components/ModalBackdrop'
 import { ModerationLabel } from '../components/ModerationLabel'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -19,19 +21,22 @@ import {
   TrashIcon,
   PaperAirplaneIcon,
   LifebuoyIcon,
-  UserIcon,
+  InformationCircleIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline'
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
-import { API_BASE_URL } from '../config'
+import { recoveredFailureAt, unreadActivity } from '../useWaitingQueue'
+import { resolveAttachmentUrl } from '../utils/attachments'
 import type { AdminConversationThreadResponse } from '../types'
 import { formatLocalDate, formatLocalDateTime, formatLocalLastSeen } from '../utils/datetime'
 
 type ConversationDetailPageProps = {
   apiKey: string
   presence: AdminPresenceState
+  onRead: (key: string, activity: number) => void
 }
 
 function displayUserName(email: string | null, name: string | null): string {
@@ -77,19 +82,6 @@ function messageOriginLabel(origin: string | null | undefined, sender: string): 
   if (resolved === 'bot') return 'Bot'
   if (resolved === 'user' || sender === 'user') return 'Customer'
   return sender === 'assistant' ? 'Assistant' : 'Customer'
-}
-
-function resolveAttachmentUrl(value: string | null): string {
-  const raw = (value || '').trim()
-  if (!raw) {
-    return ''
-  }
-  if (/^https?:\/\//i.test(raw)) {
-    return raw
-  }
-  const base = API_BASE_URL.replace(/\/+$/, '')
-  const path = raw.replace(/^\/+/, '')
-  return `${base}/${path}`
 }
 
 function isImageAttachment(attachment: {
@@ -188,20 +180,22 @@ function MarkdownMessage({ content }: { content: string }) {
   )
 }
 
-export function ConversationDetailPage({ apiKey, presence }: ConversationDetailPageProps) {
+export function ConversationDetailPage({ apiKey, presence, onRead }: ConversationDetailPageProps) {
   const { sessionKey = '' } = useParams<{ sessionKey: string }>()
   const navigate = useNavigate()
+  const composer = useRef<HTMLTextAreaElement>(null)
   const threadContainerRef = useRef<HTMLDivElement | null>(null)
   const shouldAutoScrollRef = useRef(true)
 
   const threadQuery = useQuery({
-    queryKey: ['admin-conversation-thread', apiKey, sessionKey, presence.conversationEventsVersion],
+    queryKey: ['admin-conversation-thread', apiKey, sessionKey],
     queryFn: () => fetchConversationMessages(apiKey, sessionKey),
     enabled: Boolean(sessionKey),
-    placeholderData: (previousData) => previousData,
+    refetchInterval: presence.isConnected ? false : 60_000,
   })
 
   const queryClient = useQueryClient()
+  const [showDetails, setShowDetails] = useState(false)
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null)
   const [editContent, setEditContent] = useState('')
   const [newMessage, setNewMessage] = useState('')
@@ -228,6 +222,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
     onSuccess: () => {
       setEditingMessageId(null)
       queryClient.invalidateQueries({ queryKey: ['admin-conversation-thread', apiKey, sessionKey] })
+      queryClient.invalidateQueries({ queryKey: ['admin-conversations', apiKey] })
     },
     onError: (err: Error) => {
       setModalErrorMessage(`Failed to save edit: ${err.message}`)
@@ -258,6 +253,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
         },
       )
       queryClient.invalidateQueries({ queryKey: ['admin-conversation-thread', apiKey, sessionKey] })
+      queryClient.invalidateQueries({ queryKey: ['admin-conversations', apiKey] })
     },
     onError: (err: Error) => {
       setModalErrorMessage(`Failed to send message: ${err.message}`)
@@ -269,6 +265,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
     onSuccess: () => {
       setDeleteTargetMessageId(null)
       queryClient.invalidateQueries({ queryKey: ['admin-conversation-thread', apiKey, sessionKey] })
+      queryClient.invalidateQueries({ queryKey: ['admin-conversations', apiKey] })
     },
     onError: (err: Error) => {
       setModalErrorMessage(`Failed to delete message: ${err.message}`)
@@ -322,6 +319,8 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
   const livePresence = presence.getPresenceForUser(session?.user)
   const isOnline = livePresence?.is_online ?? session?.is_online ?? false
   const lastSeenAt = livePresence?.last_seen_at ?? session?.last_seen_at ?? null
+  const automatic = handoff?.reason === 'Team follow-up'
+  const failedAt = session && recoveredFailureAt(session)
   const timelineEvents = [
     {
       key: 'started',
@@ -333,9 +332,14 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
       label: 'Latest',
       value: messages.length ? formatLocalDateTime(messages[messages.length - 1].created_at) : '-',
     },
+    failedAt ? {
+      key: 'failed',
+      label: 'First AI failure',
+      value: formatLocalDateTime(failedAt),
+    } : null,
     handoff?.requested_at ? {
       key: 'requested',
-      label: 'Requested',
+      label: failedAt ? 'Transferred' : 'Requested',
       value: formatLocalDateTime(handoff.requested_at),
     } : null,
     handoff?.started_at ? {
@@ -349,154 +353,55 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
     value: string
   }>
 
-  useEffect(() => {
-    setTitleDraft(conversationTitle)
-  }, [conversationTitle])
+  const activity = handoff ? unreadActivity(handoff, messages[messages.length - 1]) : 0
 
   useEffect(() => {
-    shouldAutoScrollRef.current = true
-  }, [sessionKey])
-
-  useEffect(() => {
-    if (!messages.length || !shouldAutoScrollRef.current) {
-      return
+    function readVisibleThread() {
+      if (activity && !document.hidden && shouldAutoScrollRef.current) onRead(sessionKey, activity)
     }
-
     const timer = window.setTimeout(() => {
-      scrollThreadToBottom(messages.length <= 1 ? 'auto' : 'smooth')
+      if (shouldAutoScrollRef.current) scrollThreadToBottom('auto')
+      readVisibleThread()
     }, 0)
-
-    return () => window.clearTimeout(timer)
-  }, [messages.length, threadQuery.dataUpdatedAt])
+    document.addEventListener('visibilitychange', readVisibleThread)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', readVisibleThread)
+    }
+  }, [messages.length, activity, sessionKey, onRead])
 
   return (
-    <section className="space-y-4 font-poppins">
-      <header className="flex flex-col gap-3 rounded-xl border border-[#E1E3E5] bg-white px-4 py-4 shadow-sm">
-        <Link to="/conversations" className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-[#006E52] no-underline hover:underline">
-          <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to inbox
+    <section className="flex h-full min-h-0 min-w-0 flex-col bg-[#F6F8F7]">
+      <header className="flex shrink-0 items-center gap-2 border-b border-[#DDE3E1] bg-white px-3 py-3 md:px-5">
+        <Link to="/conversations" aria-label="Back to inbox" className="rounded-lg p-1.5 text-[#006E52] hover:bg-[#F6F6F7] md:hidden">
+          <ArrowLeftIcon className="h-5 w-5" />
         </Link>
-        <div className="min-w-0">
-          <div className="flex items-start gap-2">
-            <h1 className="m-0 min-w-0 flex-1 break-words text-xl font-semibold leading-snug text-[#202223]">{conversationTitle}</h1>
-            <button
-              type="button"
-              onClick={() => {
-                setIsEditingTitle(true)
-                setTitleDraft(conversationTitle)
-              }}
-              disabled={updateTitleMutation.isPending}
-              className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#C9CCCF] bg-white text-[#6D7175] transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50"
-              title="Edit title"
-            >
-              <PencilSquareIcon className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-[#F2F7F5] px-2 py-0.5 text-[11px] font-medium text-[#005B3E]">
-              {messages.length} messages
-            </span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                isOnline ? 'bg-[#E3F1DF] text-[#005B3E]' : 'bg-[#F1F2F3] text-[#6D7175]'
-              }`}
-            >
-              {isOnline ? 'Online' : 'Offline'}
-            </span>
-            <ModerationLabel label={session?.user.moderation_label} />
-            <Link className="text-xs font-medium text-[#008060] underline" to={`/blocks?email=${encodeURIComponent(session?.user.email || '')}&q=${encodeURIComponent(session?.user.email || '')}`}>Manage blocks</Link>
-            {handoff ? (
-              <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${handoffBadgeClass(handoff.status)}`}>
-                {handoffLabel(handoff.status)}
-              </span>
-            ) : null}
-            {openTicketCount > 0 ? (
-              <span className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
-                {openTicketCount} open ticket{openTicketCount > 1 ? 's' : ''}
-              </span>
-            ) : null}
-          </div>
-          {isEditingTitle ? (
-            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                disabled={updateTitleMutation.isPending}
-                className="h-9 w-full max-w-sm rounded border border-[#C9CCCF] bg-white px-3 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]"
-                placeholder="Conversation title"
-                maxLength={120}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const nextTitle = titleDraft.trim()
-                  if (!nextTitle || updateTitleMutation.isPending) return
-                  updateTitleMutation.mutate(nextTitle)
-                }}
-                disabled={updateTitleMutation.isPending || !titleDraft.trim()}
-                className="inline-flex h-9 items-center justify-center rounded border border-[#008060] bg-[#008060] px-3 text-sm font-medium text-white shadow-sm transition hover:bg-[#006E52] disabled:cursor-not-allowed disabled:bg-[#008060] disabled:opacity-50"
-              >
-                {updateTitleMutation.isPending ? 'Saving...' : 'Save'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditingTitle(false)
-                  setTitleDraft(conversationTitle)
-                }}
-                disabled={updateTitleMutation.isPending}
-                className="inline-flex h-9 items-center justify-center rounded border border-[#C9CCCF] bg-white px-3 text-sm font-medium text-[#202223] shadow-sm transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Cancel
-              </button>
+        {session && handoff && (
+          <>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h2 className="truncate font-semibold" title={userName}>{userName}</h2>
+                <span title={isOnline ? 'Online' : formatLocalLastSeen(lastSeenAt)} className={`h-2 w-2 shrink-0 rounded-full ${isOnline ? 'bg-[#009B75]' : 'bg-[#B3BAB8]'}`} />
+              </div>
+              <p className="mt-0.5 truncate text-xs text-[#626D6A]" title={conversationTitle}>
+                {handoff.status !== 'bot' && automatic && <span className="font-medium text-[#99510A]">AI failure · </span>}
+                {conversationTitle}
+              </p>
             </div>
-          ) : null}
-          <p className="m-0 mt-1 truncate text-sm text-[#6D7175]">Session: {sessionKey}</p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 border-t border-[#E1E3E5] pt-3 sm:flex sm:flex-wrap sm:items-center [&>button]:whitespace-nowrap">
-          {handoff?.status === 'bot' ? (
             <button
-              type="button"
-              onClick={() => handoffMutation.mutate('take_over')}
+              onClick={() => handoffMutation.mutate(handoff.status === 'bot' ? 'take_over' : handoff.status === 'pending_agent' ? 'accept' : 'end')}
               disabled={handoffMutation.isPending}
-              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#0B5CAD] bg-[#0B5CAD] px-4 text-sm font-medium text-white shadow-sm transition hover:bg-[#084C8D] disabled:cursor-not-allowed disabled:opacity-50 sm:h-10 sm:w-auto sm:rounded-lg"
+              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50 ${handoff.status === 'agent_active'
+                ? 'border border-[#C9CCCF] hover:bg-[#F6F6F7]'
+                : 'bg-[#008060] text-white hover:bg-[#006E52]'}`}
             >
-              <UserIcon className="h-4 w-4" />
-              {handoffMutation.isPending ? 'Taking over...' : 'Take over chat'}
+              {handoffMutation.isPending ? 'Updating…' : handoff.status === 'bot' ? 'Take over' : handoff.status === 'pending_agent' ? 'Accept chat' : 'Return to bot'}
             </button>
-          ) : null}
-          {handoff?.status === 'pending_agent' ? (
-            <button
-              type="button"
-              onClick={() => handoffMutation.mutate('accept')}
-              disabled={handoffMutation.isPending}
-              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#0B5CAD] bg-[#0B5CAD] px-4 text-sm font-medium text-white shadow-sm transition hover:bg-[#084C8D] disabled:cursor-not-allowed disabled:opacity-50 sm:h-10 sm:w-auto sm:rounded-lg"
-            >
-              <UserIcon className="h-4 w-4" />
-              {handoffMutation.isPending ? 'Accepting...' : 'Accept handoff'}
+            <button title="Chat details" aria-label="Chat details" onClick={() => setShowDetails(true)} className="rounded-lg p-1.5 text-[#52645E] hover:bg-[#F6F6F7]">
+              <InformationCircleIcon className="h-6 w-6" />
             </button>
-          ) : null}
-          {handoff && handoff.status !== 'bot' ? (
-            <button
-              type="button"
-              onClick={() => handoffMutation.mutate('end')}
-              disabled={handoffMutation.isPending}
-              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#C9CCCF] bg-white px-4 text-sm font-medium text-[#202223] shadow-sm transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50 sm:h-10 sm:w-auto sm:rounded-lg"
-            >
-              <ChatBubbleLeftRightIcon className="h-4 w-4" />
-              {handoffMutation.isPending ? 'Updating...' : 'Return to bot'}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setIsDeleteSessionModalOpen(true)}
-            disabled={deleteSessionMutation.isPending}
-            className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D72C0D] bg-white px-4 text-sm font-medium text-[#D72C0D] shadow-sm transition hover:bg-[#FFF5F5] disabled:cursor-not-allowed disabled:opacity-50 sm:h-10 sm:w-auto sm:rounded-lg"
-          >
-            <TrashIcon className="h-4 w-4" />
-            Delete session
-          </button>
-        </div>
+          </>
+        )}
       </header>
 
       {threadQuery.isLoading && !threadQuery.data ? (
@@ -514,9 +419,92 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
         </div>
       ) : null}
 
-      {threadQuery.data ? (
-        <div className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
-          <aside className="space-y-3">
+      {showDetails && (
+        <ModalBackdrop>
+          <aside role="dialog" aria-modal="true" aria-label="Chat details" onKeyDown={event => { if (event.key === 'Escape') setShowDetails(false) }}
+            className="max-h-[90dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-xl bg-[#F6F8F7] p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">Chat details</h2>
+              <button autoFocus aria-label="Close details" onClick={() => setShowDetails(false)} className="rounded-lg p-1 hover:bg-[#E1E3E5]">
+                <XMarkIcon className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#E1E3E5] bg-white p-4">
+              <div className="flex items-start gap-2">
+                <h1 className="m-0 min-w-0 flex-1 break-words text-base font-semibold leading-snug text-[#202223]">{conversationTitle}</h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditingTitle(true)
+                    setTitleDraft(conversationTitle)
+                  }}
+                  disabled={updateTitleMutation.isPending}
+                  className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#C9CCCF] bg-white text-[#6D7175] transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Edit title"
+                >
+                  <PencilSquareIcon className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#F2F7F5] px-2 py-0.5 text-[11px] font-medium text-[#005B3E]">
+                  {messages.length} messages
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    isOnline ? 'bg-[#E3F1DF] text-[#005B3E]' : 'bg-[#F1F2F3] text-[#6D7175]'
+                  }`}
+                >
+                  {isOnline ? 'Online' : 'Offline'}
+                </span>
+                <ModerationLabel label={session?.user.moderation_label} />
+                <Link className="text-xs font-medium text-[#008060] underline" to={`/blocks?email=${encodeURIComponent(session?.user.email || '')}&q=${encodeURIComponent(session?.user.email || '')}`}>Manage blocks</Link>
+                {handoff ? (
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${handoffBadgeClass(handoff.status)}`}>
+                    {handoffLabel(handoff.status)}
+                  </span>
+                ) : null}
+                {openTicketCount > 0 ? (
+                  <span className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
+                    {openTicketCount} open ticket{openTicketCount > 1 ? 's' : ''}
+                  </span>
+                ) : null}
+              </div>
+              {isEditingTitle ? (
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    disabled={updateTitleMutation.isPending}
+                    className="h-9 w-full max-w-sm rounded border border-[#C9CCCF] bg-white px-3 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]"
+                    placeholder="Conversation title"
+                    maxLength={120}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextTitle = titleDraft.trim()
+                      if (!nextTitle || updateTitleMutation.isPending) return
+                      updateTitleMutation.mutate(nextTitle)
+                    }}
+                    disabled={updateTitleMutation.isPending || !titleDraft.trim()}
+                    className="inline-flex h-9 items-center justify-center rounded border border-[#008060] bg-[#008060] px-3 text-sm font-medium text-white shadow-sm transition hover:bg-[#006E52] disabled:cursor-not-allowed disabled:bg-[#008060] disabled:opacity-50"
+                  >
+                    {updateTitleMutation.isPending ? 'Saving...' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingTitle(false)
+                      setTitleDraft(conversationTitle)
+                    }}
+                    disabled={updateTitleMutation.isPending}
+                    className="inline-flex h-9 items-center justify-center rounded border border-[#C9CCCF] bg-white px-3 text-sm font-medium text-[#202223] shadow-sm transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : null}
+            </div>
             <article className="rounded-xl border border-[#E1E3E5] bg-white shadow-sm p-4">
               <div className="flex items-start gap-3">
                 <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#E3F1DF] text-sm font-semibold text-[#005B3E]">
@@ -566,6 +554,12 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                   </dt>
                   <dd className="m-0 text-[#202223] sm:text-right">{handoff ? handoffLabel(handoff.status) : 'Bot mode'}</dd>
                 </div>
+                {handoff?.reason && (
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <dt className="text-[#6D7175]">Reason</dt>
+                    <dd className="min-w-0 break-words">{automatic ? 'AI failure' : handoff.reason}</dd>
+                  </div>
+                )}
               </dl>
             </article>
 
@@ -600,13 +594,29 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                 </div>
               ) : null}
             </article>
-          </aside>
-
-          <section className="overflow-hidden rounded-xl border border-[#E1E3E5] bg-white shadow-sm">
-            <div className="border-b border-[#E1E3E5] bg-[#F6F6F7] px-4 py-2 text-xs font-medium uppercase tracking-wide text-[#6D7175]">
-              Thread
+            <div className="flex flex-wrap justify-between gap-2">
+              {handoff?.status === 'pending_agent' && (
+                <button onClick={() => handoffMutation.mutate('end')} disabled={handoffMutation.isPending}
+                  className="rounded-lg border border-[#C9CCCF] bg-white px-3 py-2 text-sm font-medium hover:bg-[#F6F6F7]">
+                  Return to bot
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsDeleteSessionModalOpen(true)}
+                disabled={deleteSessionMutation.isPending}
+                className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D72C0D] bg-white px-4 text-sm font-medium text-[#D72C0D] shadow-sm transition hover:bg-[#FFF5F5] disabled:cursor-not-allowed disabled:opacity-50 sm:h-10 sm:w-auto sm:rounded-lg"
+              >
+                <TrashIcon className="h-4 w-4" />
+                Delete session
+              </button>
             </div>
+          </aside>
+        </ModalBackdrop>
+      )}
 
+      {threadQuery.data ? (
+        <div className="flex min-h-0 flex-1 flex-col">
             <div
               ref={threadContainerRef}
               onScroll={() => {
@@ -617,8 +627,9 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                 const distanceFromBottom =
                   container.scrollHeight - container.scrollTop - container.clientHeight
                 shouldAutoScrollRef.current = distanceFromBottom <= 96
+                if (activity && !document.hidden && distanceFromBottom <= 4) onRead(sessionKey, activity)
               }}
-              className="max-h-[70vh] space-y-3 overflow-y-auto p-4"
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 md:p-5"
             >
               {messages.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#C9CCCF] p-8 text-center">
@@ -641,27 +652,21 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                 return (
                   <article
                     key={message.id}
-                    className={`flex ${isAssistant ? 'justify-start' : 'justify-end'}`}
+                    className={`flex ${isSystemMessage ? 'justify-center' : isAssistant ? 'justify-end' : 'justify-start'}`}
                   >
                     <div className={`max-w-[92%] rounded-xl border px-3 py-2.5 sm:max-w-[75%] ${isAssistant
                       ? isAdminMessage
-                        ? 'border-[#CFE0F7] bg-[#F4F8FE]'
+                        ? 'border-[#B7E2D4] bg-[#DFF5EC]'
                         : isSystemMessage
                           ? 'border-[#D9DCE0] bg-[#F6F6F7]'
                           : 'border-[#D4ECDD] bg-[#F2F7F5]'
-                      : 'border-[#D9DCE0] bg-[#F6F6F7]'
+                      : 'border-[#DFE5E3] bg-white'
                       } ${hasTicketTrigger ? 'ring-1 ring-[#F9C8C5]' : ''}`}>
-                      <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-wide text-[#4A5560]">
-                            {messageOriginLabel(message.origin, message.sender)}
+                          <span className="text-xs font-semibold text-[#4A5560]">
+                            {message.handoff_event === 'ai_failure' ? 'AI failure' : message.handoff_event === 'customer_request' ? 'Customer requested an agent' : messageOriginLabel(message.origin, message.sender)}
                           </span>
-                          {isAdminMessage ? (
-                            <span className="rounded-full bg-[#E8F3FF] px-2 py-0.5 text-[11px] font-medium text-[#0B5CAD]">Live</span>
-                          ) : null}
-                          {isSystemMessage ? (
-                            <span className="rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[11px] font-medium text-[#4A5560]">System</span>
-                          ) : null}
                           {hasTicketTrigger ? (
                             <Link to={`/tickets?ticket=${messageTickets[0].id}`} className="inline-flex items-center gap-1 rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A] underline hover:bg-[#FFE3E0]">
                               <LifebuoyIcon className="h-3 w-3" />
@@ -730,23 +735,27 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                         <MarkdownMessage content={message.content} />
                       ) : null}
 
+                      {message.failure_detail && (
+                        <p className="mt-2 break-words border-t border-[#D9DCE0] pt-2 text-xs text-[#85470B]">{message.failure_detail}</p>
+                      )}
+                      {message.offline_email_status && (
+                        <p className={message.offline_email_status === 'failed' ? 'mt-2 text-xs font-medium text-[#A0151A]' : 'mt-2 text-xs text-[#52645E]'}>
+                          {{ queued: 'Email queued', sent: 'Email sent', failed: 'Email failed' }[message.offline_email_status]}
+                        </p>
+                      )}
+
                       {message.attachments.length > 0 ? (
                         <div className="mt-3 flex flex-wrap gap-2">
                           {message.attachments.map((attachment) => (
                             <div key={attachment.id} className="space-y-1.5">
                               {isImageAttachment(attachment) ? (
-                                <a
-                                  href={resolveAttachmentUrl(attachment.url)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="block overflow-hidden rounded-md border border-[#C9CCCF] bg-white"
-                                  title={attachment.original_filename || attachment.stored_name || 'Image'}
-                                >
+                                <ImagePreview attachment={attachment}>
                                   <img
                                     src={resolveAttachmentUrl(attachment.url)}
                                     alt={attachment.original_filename || attachment.stored_name || 'Attachment'}
                                     className="block h-auto max-h-60 w-full min-w-[120px] object-contain bg-[#F6F6F7] sm:min-w-[160px]"
                                     loading="lazy"
+                                    onLoad={() => { if (shouldAutoScrollRef.current) scrollThreadToBottom('auto') }}
                                     onError={(e) => {
                                       const img = e.currentTarget
                                       const fallback = document.createElement('div')
@@ -755,7 +764,7 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                                       img.replaceWith(fallback)
                                     }}
                                   />
-                                </a>
+                                </ImagePreview>
                               ) : null}
                               <a
                                 href={resolveAttachmentUrl(attachment.url)}
@@ -791,17 +800,18 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
               })}
             </div>
 
-                    <div className="border-t border-[#E1E3E5] bg-[#F6F6F7] p-4">
-              {handoff?.status === 'pending_agent' ? (
-                <div className="mb-3 rounded-lg border border-[#F9C8C5] bg-[#FFF5F5] px-3 py-2 text-sm text-[#8A1F1F]">
-                  Customer is waiting for a live agent. Accept the handoff or reply to join the conversation.
-                </div>
-              ) : null}
+            <div className="shrink-0 border-t border-[#E1E3E5] bg-white px-3 pb-3 pt-1">
+              <QuickReplies disabled={replyMutation.isPending} onInsert={text => {
+                setNewMessage(current => current ? current + '\n' + text : text)
+                composer.current?.focus()
+              }} />
               <div className="relative">
                 <textarea
-                  className="w-full resize-none rounded-xl border border-[#C9CCCF] bg-white py-3 pl-4 pr-14 text-sm text-[#202223] shadow-sm outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]"
-                  rows={3}
-                  placeholder="Type a new reply as Assistant..."
+                  className="block w-full resize-none rounded-xl border border-[#C9CCCF] bg-white py-3 pl-4 pr-14 text-sm text-[#202223] shadow-sm outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]"
+                  rows={2}
+                  ref={composer}
+                  aria-label="Reply"
+                  placeholder="Write a reply…"
                   value={newMessage}
                   onChange={(e) => setNewMessage(e.target.value)}
                   disabled={replyMutation.isPending}
@@ -831,7 +841,6 @@ export function ConversationDetailPage({ apiKey, presence }: ConversationDetailP
                 </button>
               </div>
             </div>
-          </section>
         </div>
       ) : null}
 

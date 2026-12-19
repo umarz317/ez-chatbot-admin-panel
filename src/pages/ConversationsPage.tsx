@@ -1,461 +1,236 @@
-import { ModerationLabel } from '../components/ModerationLabel'
-import { useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import {
+  ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, ExclamationTriangleIcon, FunnelIcon, InboxIcon,
+  MagnifyingGlassIcon, SpeakerWaveIcon, SpeakerXMarkIcon, XMarkIcon,
+} from '@heroicons/react/24/outline'
 
 import { fetchAdminConversations, fetchAdminStats } from '../api/client'
+import { SupportStats } from '../components/SupportStats'
+import { ModerationLabel } from '../components/ModerationLabel'
 import type { AdminPresenceState } from '../presence/useAdminPresence'
-import { formatLocalDate, formatLocalLastSeen, formatLocalTime } from '../utils/datetime'
-import {
-  UsersIcon,
-  ChatBubbleLeftEllipsisIcon,
-  InboxStackIcon,
-  CalendarDaysIcon,
-  FunnelIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ExclamationTriangleIcon,
-  InboxIcon,
-} from '@heroicons/react/24/outline'
+import type { AdminConversation } from '../types'
+import { emptyFilters, unreadActivity, useWaitingQueue, waitStart } from '../useWaitingQueue'
+import { formatLocalDate, formatLocalLastSeen, formatLocalTime, parseApiDate } from '../utils/datetime'
+import { ConversationDetailPage } from './ConversationDetailPage'
+
+const tabs = [
+  ['all', 'All'], ['pending_agent', 'Waiting'], ['agent_active', 'Live'], ['bot', 'Bot'],
+] as const
+const field = 'w-full min-w-0 rounded-lg border border-[#C9CCCF] bg-white px-2.5 py-2 text-sm focus:outline-[#008060]'
+const iconButton = 'grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[#475451] hover:bg-[#EDF3F1] disabled:opacity-30'
+const readKey = 'ezx-inbox-read'
+
+function waitDuration(chat: AdminConversation, now: number) {
+  const minutes = Math.max(0, Math.floor((now - waitStart(chat)) / 60_000))
+  if (minutes < 1) return '<1m'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`
+}
+
+function nameOf(chat: AdminConversation) {
+  return chat.user.full_name || chat.user.email || 'Unknown user'
+}
+
+function chatPath(chat: AdminConversation) {
+  return '/conversations/' + encodeURIComponent(chat.session_id)
+}
 
 type ConversationsPageProps = {
   apiKey: string
   presence: AdminPresenceState
 }
 
-const PAGE_SIZE = 20
-
-const inputClass =
-  'min-w-0 w-full rounded border border-[#C9CCCF] bg-white px-3 py-2.5 text-sm text-[#202223] outline-none transition focus:border-[#008060] focus:outline-2 focus:outline-offset-1 focus:outline-[#008060]'
-
-const primaryButtonClass =
-  'inline-flex h-10 items-center justify-center rounded border border-[#008060] bg-[#008060] px-5 text-sm font-medium text-white shadow-sm transition hover:bg-[#006E52] disabled:cursor-not-allowed disabled:bg-[#008060] disabled:opacity-50'
-
-const secondaryButtonClass =
-  'inline-flex h-10 items-center justify-center rounded border border-[#C9CCCF] bg-white px-5 text-sm font-medium text-[#202223] shadow-sm transition hover:bg-[#F6F6F7] disabled:cursor-not-allowed disabled:opacity-50'
-
-function deriveDisplayName(email: string | null, fullName: string | null): string {
-  return fullName || email || 'Unknown user'
-}
-
-function initialsFromName(value: string): string {
-  const words = value
-    .split(' ')
-    .map((part) => part.trim())
-    .filter(Boolean)
-  if (words.length === 0) {
-    return 'U'
-  }
-  if (words.length === 1) {
-    return words[0].slice(0, 2).toUpperCase()
-  }
-  return `${words[0][0]}${words[1][0]}`.toUpperCase()
-}
-
-function formatLastSeen(value: string | null): string {
-  return formatLocalLastSeen(value)
-}
-
-function handoffBadgeClass(status: 'bot' | 'pending_agent' | 'agent_active'): string {
-  if (status === 'pending_agent') {
-    return 'bg-[#FFF1F0] text-[#A0151A]'
-  }
-  if (status === 'agent_active') {
-    return 'bg-[#E8F3FF] text-[#0B5CAD]'
-  }
-  return 'bg-[#EEF2F6] text-[#4A5560]'
-}
-
-function handoffLabel(status: 'bot' | 'pending_agent' | 'agent_active'): string {
-  if (status === 'pending_agent') return 'Awaiting agent'
-  if (status === 'agent_active') return 'Live agent'
-  return 'Bot'
-}
-
-function messageSourceLabel(origin: string | null | undefined, sender: string | null | undefined): string {
-  const resolved = (origin || '').trim().toLowerCase()
-  if (resolved === 'admin') return 'Live agent'
-  if (resolved === 'system') return 'System'
-  if (resolved === 'bot') return 'Bot'
-  if (resolved === 'user' || sender === 'user') return 'Customer'
-  return sender || 'Message'
-}
-
 export function ConversationsPage({ apiKey, presence }: ConversationsPageProps) {
+  const { sessionKey } = useParams()
   const [page, setPage] = useState(1)
-  const [searchInput, setSearchInput] = useState('')
+  const [status, setStatus] = useState<typeof tabs[number][0]>('all')
   const [showFilters, setShowFilters] = useState(false)
-  const [emailInput, setEmailInput] = useState('')
-  const [fromInput, setFromInput] = useState('')
-  const [toInput, setToInput] = useState('')
-  const [handoffStatusInput, setHandoffStatusInput] = useState<'all' | 'bot' | 'pending_agent' | 'agent_active'>('all')
+  const [draft, setDraft] = useState(emptyFilters)
+  const [filters, setFilters] = useState(emptyFilters)
+  const [now, setNow] = useState(Date.now)
+  const [read, setRead] = useState<Record<string, number>>(() => JSON.parse(localStorage.getItem(readKey) || '{}'))
 
-  const [filters, setFilters] = useState({
-    q: '',
-    userEmail: '',
-    fromDate: '',
-    toDate: '',
-    handoffStatus: 'all' as 'all' | 'bot' | 'pending_agent' | 'agent_active',
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const markRead = useCallback((key: string, activity: number) => {
+    const saved = JSON.parse(localStorage.getItem(readKey) || '{}')
+    if (activity <= (saved[key] || 0)) return
+    saved[key] = activity
+    localStorage.setItem(readKey, JSON.stringify(saved))
+    setRead(saved)
+  }, [])
+
+  const waiting = status === 'pending_agent'
+  const queue = useWaitingQueue(apiKey, waiting ? filters : emptyFilters)
+  const conversations = useQuery({
+    queryKey: ['admin-conversations', apiKey, status, page, filters],
+    queryFn: () => fetchAdminConversations(apiKey, { ...filters, handoffStatus: status, page, limit: 20 }),
+    enabled: !waiting,
+    refetchInterval: 60_000,
   })
-
-  const conversationsQuery = useQuery({
-    queryKey: ['admin-conversations', apiKey, page, filters, presence.conversationEventsVersion],
-    queryFn: () =>
-      fetchAdminConversations(apiKey, {
-        page,
-        limit: PAGE_SIZE,
-        q: filters.q,
-        userEmail: filters.userEmail,
-        fromDate: filters.fromDate ? `${filters.fromDate}T00:00:00Z` : '',
-        toDate: filters.toDate ? `${filters.toDate}T23:59:59Z` : '',
-        handoffStatus: filters.handoffStatus,
-      }),
-  })
-
-  const statsQuery = useQuery({
+  const { data: stats } = useQuery({
     queryKey: ['admin-stats', apiKey],
     queryFn: () => fetchAdminStats(apiKey),
   })
+  const online = presence.isConnected ? presence.onlineUsersCount : stats?.online_users_current
+  const rows = waiting ? queue.data : conversations.data?.items
+  const { error, isLoading } = waiting ? queue : conversations
+  const totalPages = waiting ? 1 : conversations.data?.total_pages ?? 1
+  const next = queue.data?.[0]
+  const hasFilters = Object.values(filters).some(Boolean)
+  const soundLabel = presence.soundEnabled ? 'Mute notifications' : 'Enable notification sounds'
 
-  const data = conversationsQuery.data
-  const onlineUsersNow = presence.isConnected
-    ? presence.onlineUsersCount
-    : (statsQuery.data?.online_users_current ?? 0)
-
-  const pageInfo = useMemo(() => {
-    const totalPages = data?.total_pages ?? 0
-    return {
-      totalPages,
-      hasPrev: page > 1,
-      hasNext: totalPages > 0 && page < totalPages,
-    }
-  }, [data?.total_pages, page])
-
-  const groupedConversations = useMemo(() => {
-    const groups = new Map<
-      string,
-      {
-        key: string
-        displayName: string
-        email: string | null
-        moderationLabel: string | null
-        isOnline: boolean
-        lastSeenAt: string | null
-        openTicketCount: number
-        pendingHandoffCount: number
-        sessions: NonNullable<typeof data>['items']
-      }
-    >()
-
-    ;(data?.items || []).forEach((item) => {
-      const userKey = item.user.id != null
-        ? `id:${item.user.id}`
-        : item.user.email
-          ? `email:${item.user.email.toLowerCase()}`
-          : `session:${item.session_id}`
-
-      const displayName = deriveDisplayName(item.user.email, item.user.full_name)
-      const livePresence = presence.getPresenceForUser(item.user)
-      const isOnline = livePresence?.is_online ?? item.is_online
-      const lastSeenAt = livePresence?.last_seen_at ?? item.last_seen_at
-
-      const existing = groups.get(userKey)
-      if (!existing) {
-        groups.set(userKey, {
-          key: userKey,
-          displayName,
-          email: item.user.email,
-          moderationLabel: item.user.moderation_label || null,
-          isOnline,
-          lastSeenAt,
-          openTicketCount: item.open_ticket_count || 0,
-          pendingHandoffCount: item.handoff.status === 'pending_agent' ? 1 : 0,
-          sessions: [item],
-        })
-        return
-      }
-
-      existing.sessions.push(item)
-      existing.isOnline = existing.isOnline || isOnline
-      existing.openTicketCount += item.open_ticket_count || 0
-      existing.pendingHandoffCount += item.handoff.status === 'pending_agent' ? 1 : 0
-      if (!existing.lastSeenAt || (lastSeenAt && new Date(lastSeenAt) > new Date(existing.lastSeenAt))) {
-        existing.lastSeenAt = lastSeenAt
-      }
+  function apply(values: typeof emptyFilters) {
+    setFilters({
+      q: values.q.trim(),
+      userEmail: values.userEmail.trim(),
+      fromDate: values.fromDate && values.fromDate + 'T00:00:00Z',
+      toDate: values.toDate && values.toDate + 'T23:59:59Z',
     })
-
-    return Array.from(groups.values())
-      .map((group) => ({
-        ...group,
-        sessions: [...group.sessions].sort((a, b) => {
-          const priority = { pending_agent: 0, agent_active: 1, bot: 2 } as const
-          const aPriority = priority[a.handoff.status]
-          const bPriority = priority[b.handoff.status]
-          if (aPriority !== bPriority) {
-            return aPriority - bPriority
-          }
-          return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-        }),
-      }))
-      .sort((a, b) => {
-        if (a.pendingHandoffCount !== b.pendingHandoffCount) {
-          return b.pendingHandoffCount - a.pendingHandoffCount
-        }
-        return new Date(b.sessions[0]?.created_at || 0).getTime() - new Date(a.sessions[0]?.created_at || 0).getTime()
-      })
-  }, [data?.items, presence])
-
-  function applyFilters(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+    setPage(1)
     setShowFilters(false)
-    setPage(1)
-      setFilters({
-        q: searchInput.trim(),
-        userEmail: emailInput.trim(),
-        fromDate: fromInput,
-        toDate: toInput,
-        handoffStatus: handoffStatusInput,
-      })
-  }
-
-  function clearFilters() {
-    setPage(1)
-    setSearchInput('')
-    setEmailInput('')
-    setFromInput('')
-    setToInput('')
-    setHandoffStatusInput('all')
-    setFilters({ q: '', userEmail: '', fromDate: '', toDate: '', handoffStatus: 'all' })
   }
 
   return (
-    <section className="space-y-4">
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="m-0 text-2xl font-semibold text-[#202223]">Inbox</h1>
-          <p className="m-0 mt-1 text-sm text-[#6D7175]">Review and manage customer chat sessions.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="rounded border border-[#C9CCCF] bg-white px-3 py-2 text-sm font-medium text-[#202223] shadow-sm">
-            {data?.total ?? 0} conversations
-          </div>
-          <div className="rounded border border-[#C9CCCF] bg-white px-3 py-2 text-sm font-medium text-[#202223] shadow-sm">
-            {onlineUsersNow} online
-          </div>
-        </div>
-      </header>
-
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <article className="rounded-xl border border-[#E1E3E5] bg-white p-3 shadow-sm">
-          <div className="flex items-center gap-1.5">
-            <UsersIcon className="h-3.5 w-3.5 text-[#6D7175]" />
-            <p className="m-0 text-xs font-medium text-[#6D7175]">Users</p>
-          </div>
-          <p className="m-0 mt-1 text-xl font-semibold text-[#202223]">{statsQuery.data?.total_users ?? '-'}</p>
-        </article>
-        <article className="rounded-xl border border-[#E1E3E5] bg-white p-3 shadow-sm">
-          <div className="flex items-center gap-1.5">
-            <InboxStackIcon className="h-3.5 w-3.5 text-[#6D7175]" />
-            <p className="m-0 text-xs font-medium text-[#6D7175]">Sessions</p>
-          </div>
-          <p className="m-0 mt-1 text-xl font-semibold text-[#202223]">{statsQuery.data?.total_sessions ?? '-'}</p>
-        </article>
-        <article className="rounded-xl border border-[#E1E3E5] bg-white p-3 shadow-sm">
-          <div className="flex items-center gap-1.5">
-            <ChatBubbleLeftEllipsisIcon className="h-3.5 w-3.5 text-[#6D7175]" />
-            <p className="m-0 text-xs font-medium text-[#6D7175]">Messages</p>
-          </div>
-          <p className="m-0 mt-1 text-xl font-semibold text-[#202223]">{statsQuery.data?.total_messages ?? '-'}</p>
-        </article>
-        <article className="rounded-xl border border-[#E1E3E5] bg-white p-3 shadow-sm">
-          <div className="flex items-center gap-1.5">
-            <CalendarDaysIcon className="h-3.5 w-3.5 text-[#6D7175]" />
-            <p className="m-0 text-xs font-medium text-[#6D7175]">Today</p>
-          </div>
-          <p className="m-0 mt-1 text-xl font-semibold text-[#202223]">{statsQuery.data?.messages_today ?? '-'}</p>
-        </article>
-      </div>
-
-      <form className="rounded-xl border border-[#E1E3E5] bg-white p-2.5 shadow-sm" onSubmit={applyFilters}>
-        <div className="flex flex-wrap items-center gap-2">
-          <input aria-label="Search conversations" placeholder="Search conversations…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} className={`${inputClass} !w-auto min-w-[140px] flex-1`} />
-          <button type="button" aria-expanded={showFilters} aria-controls="inbox-filters" className={`${secondaryButtonClass} !px-3`} onClick={() => setShowFilters(!showFilters)}>
-            <FunnelIcon className="mr-1.5 h-4 w-4" />Filters
-            {[filters.userEmail, filters.fromDate, filters.toDate, filters.handoffStatus !== 'all'].filter(Boolean).length > 0 ? <span className="ml-1.5 rounded-full bg-[#E3F1DF] px-1.5 text-xs text-[#005B3E]">{[filters.userEmail, filters.fromDate, filters.toDate, filters.handoffStatus !== 'all'].filter(Boolean).length}</span> : null}
-          </button>
-          <button type="submit" className={`${primaryButtonClass} !px-3`}>Apply</button>
-          {filters.q || filters.userEmail || filters.fromDate || filters.toDate || filters.handoffStatus !== 'all' ? <button type="button" className="px-1 text-xs text-[#6D7175] underline" onClick={clearFilters}>Reset</button> : null}
-        </div>
-        <div id="inbox-filters" hidden={!showFilters}>
-        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#E1E3E5] pt-3 sm:grid-cols-6 lg:grid-cols-12">
-          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-3 lg:col-span-3">
-            <span>Customer email</span>
-            <input placeholder="Search by email address" value={emailInput} onChange={(event) => setEmailInput(event.target.value)} className={inputClass} />
-          </label>
-          <label className="col-span-2 min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-2 lg:col-span-3">
-            <span>Chat status</span>
-            <select value={handoffStatusInput} onChange={(event) => setHandoffStatusInput(event.target.value as 'all' | 'bot' | 'pending_agent' | 'agent_active')} className={inputClass}>
-              <option value="all">All statuses</option><option value="pending_agent">Awaiting agent</option><option value="agent_active">Live agent</option><option value="bot">Bot only</option>
-            </select>
-          </label>
-          <label className="min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-2 lg:col-span-3">
-            <span>Created from</span>
-            <input type="date" value={fromInput} max={toInput || undefined} onChange={(event) => setFromInput(event.target.value)} className={inputClass} />
-          </label>
-          <label className="min-w-0 space-y-1.5 text-xs font-medium text-[#4A5560] sm:col-span-2 lg:col-span-3">
-            <span>Created to</span>
-            <input type="date" value={toInput} min={fromInput || undefined} onChange={(event) => setToInput(event.target.value)} className={inputClass} />
-          </label>
-        </div>
-        </div>
-      </form>
-
-      {conversationsQuery.isError ? (
-        <div className="flex items-start gap-2 rounded border border-[#E4B4B4] bg-[#FFF5F5] px-3 py-2.5 text-sm text-[#8A1F1F]">
-          <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{(conversationsQuery.error as Error).message}</span>
-        </div>
-      ) : null}
-
-      <div className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="m-0 text-base font-semibold text-[#202223]">Conversations</h2>
-          <span className="text-xs text-[#6D7175]">{data?.total ?? 0} matching sessions</span>
-        </div>
-
-        <div className="space-y-4">
-          {conversationsQuery.isLoading
-            ? Array.from({ length: 6 }).map((_, index) => (
-              <div key={`loading-${index}`} className="animate-pulse px-4 py-4">
-                <div className="h-3 w-1/4 rounded bg-[#E1E3E5]" />
-                <div className="mt-2 h-3 w-1/2 rounded bg-[#E1E3E5]" />
-              </div>
-            ))
-            : null}
-
-          {!conversationsQuery.isLoading && (data?.items?.length || 0) === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <InboxIcon className="mx-auto h-8 w-8 text-[#C9CCCF]" />
-              <p className="m-0 mt-2 text-sm font-medium text-[#202223]">No conversations found</p>
-              <p className="m-0 mt-1 text-sm text-[#6D7175]">Try adjusting the filters above.</p>
+    <section className="h-full overflow-hidden bg-white md:grid md:grid-cols-[clamp(320px,31vw,400px)_minmax(0,1fr)] md:grid-rows-1 md:rounded-xl md:border md:border-[#DDE3E1] md:shadow-sm">
+      <aside className={`h-full min-h-0 flex-col border-[#DDE3E1] md:flex md:border-r ${sessionKey ? 'hidden' : 'flex'}`}>
+        <div className="shrink-0 border-b border-[#E1E3E5] px-4 pt-3">
+          <div className="mb-2 flex items-center gap-3">
+            <h1 className="text-xl font-semibold tracking-tight">Inbox</h1>
+            <span className="flex items-center gap-1.5 text-xs text-[#52645E]">
+              <span className="h-2 w-2 rounded-full bg-[#008060]" />{online ?? '–'} online
+            </span>
+            <div className="ml-auto flex items-center">
+              {stats && <SupportStats stats={stats} />}
+              <button className={iconButton} title={soundLabel} aria-label={soundLabel} aria-pressed={presence.soundEnabled} onClick={presence.toggleSound}>
+                {presence.soundEnabled ? <SpeakerWaveIcon className="h-5 w-5 text-[#008060]" /> : <SpeakerXMarkIcon className="h-5 w-5" />}
+              </button>
             </div>
-          ) : null}
-
-          {groupedConversations.map((group) => (
-            <div key={group.key} className="overflow-hidden rounded-xl border border-[#D2D5D8] bg-white shadow-sm">
-              <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-[#E1E3E5] bg-[#F6F8F7] px-4 py-3 sm:grid-cols-[auto_1fr_auto]">
-                <div className="mt-0.5 grid h-9 w-9 place-items-center rounded-full bg-[#E3F1DF] text-xs font-semibold text-[#005B3E]">
-                  {initialsFromName(group.displayName)}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <p className="m-0 truncate text-sm font-semibold text-[#202223]">{group.displayName}</p>
-                    <span className="rounded-full bg-[#EEF2F6] px-2 py-0.5 text-[11px] font-medium text-[#4A5560]">
-                      {group.sessions.length} {group.sessions.length === 1 ? 'session' : 'sessions'}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        group.isOnline
-                          ? 'bg-[#E3F1DF] text-[#005B3E]'
-                          : 'bg-[#F1F2F3] text-[#6D7175]'
-                      }`}
-                    >
-                      {group.isOnline ? 'Online' : 'Offline'}
-                    </span>
-                    {group.openTicketCount > 0 ? (
-                      <span className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
-                        {group.openTicketCount} open ticket{group.openTicketCount > 1 ? 's' : ''}
-                      </span>
-                    ) : null}
-                    {group.pendingHandoffCount > 0 ? (
-                      <span className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
-                        {group.pendingHandoffCount} awaiting agent
-                      </span>
-                    ) : null}
+          </div>
+          <form onSubmit={event => { event.preventDefault(); apply(draft) }}>
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <input aria-label="Search conversations" placeholder="Search conversations" value={draft.q} onChange={e => setDraft({ ...draft, q: e.target.value })} className={field + ' pr-10'} />
+                <button className={iconButton + ' absolute inset-y-0 right-0 my-auto'} aria-label="Search"><MagnifyingGlassIcon className="h-4 w-4" /></button>
+              </div>
+              {hasFilters && <button type="button" title="Clear filters" className={iconButton} onClick={() => { setDraft(emptyFilters); apply(emptyFilters) }}><XMarkIcon className="h-4 w-4" /></button>}
+              <button type="button" title="Filters" aria-expanded={showFilters} className={iconButton + ' border border-[#C9CCCF] aria-expanded:bg-[#E0F4ED]'} onClick={() => setShowFilters(!showFilters)}>
+                <FunnelIcon className="h-4 w-4" />
+              </button>
+            </div>
+            {showFilters && (
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                <input aria-label="Customer email" placeholder="Customer email" className={field + ' col-span-2'} value={draft.userEmail} onChange={e => setDraft({ ...draft, userEmail: e.target.value })} />
+                <label>From<input type="date" className={field + ' mt-1'} value={draft.fromDate} max={draft.toDate} onChange={e => setDraft({ ...draft, fromDate: e.target.value })} /></label>
+                <label>To<input type="date" className={field + ' mt-1'} value={draft.toDate} min={draft.fromDate} onChange={e => setDraft({ ...draft, toDate: e.target.value })} /></label>
+                <button className="col-span-2 rounded-lg bg-[#008060] py-2 text-sm font-medium text-white hover:bg-[#006E52]">Apply filters</button>
+              </div>
+            )}
+          </form>
+          <div className="mt-1 flex justify-between gap-2">
+            {tabs.map(([value, label]) => (
+              <button key={value} aria-pressed={status === value} onClick={() => { setStatus(value); setPage(1) }}
+                className="flex items-center gap-1.5 border-b-2 border-transparent px-1 py-3 text-sm font-medium text-[#626D6A] hover:text-[#006E52] aria-pressed:border-[#008060] aria-pressed:text-[#006E52]">
+                {label}
+                {value === 'pending_agent' && <span className="rounded bg-[#FFF0D6] px-1.5 text-xs tabular-nums text-[#8B480A]">{queue.data?.length ?? '–'}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div key={status + page + JSON.stringify(filters)} className="min-h-0 flex-1 divide-y divide-[#EDF0EF] overflow-y-auto">
+          {isLoading && <p className="p-6 text-center text-sm text-[#6D7175]">Loading chats…</p>}
+          {error && <p role="alert" className="p-4 text-sm text-[#A0151A]">{error.message}</p>}
+          {!error && rows?.length === 0 && <p className="p-6 text-center text-sm text-[#6D7175]">{waiting && !hasFilters ? 'No chats waiting' : 'No chats found'}</p>}
+          {rows?.map(chat => {
+            const name = nameOf(chat)
+            const live = presence.getPresenceForUser(chat.user)
+            const isOnline = live?.is_online ?? chat.is_online
+            const pending = chat.handoff.status === 'pending_agent'
+            const last = chat.last_message
+            const time = last?.created_at || chat.created_at
+            const today = parseApiDate(time)?.toDateString() === new Date(now).toDateString()
+            const unread = unreadActivity(chat.handoff, last) > (read[chat.session_id] || 0)
+            const active = sessionKey === chat.session_id
+            return (
+              <Link key={chat.session_id} to={chatPath(chat)} aria-current={active ? 'page' : undefined}
+                className={`flex gap-3 px-4 py-3.5 ${active ? 'bg-[#E8F6F1] shadow-[inset_3px_0_#008060]' : 'hover:bg-[#F7F9F8]'}`}>
+                <span title={isOnline ? 'Online' : formatLocalLastSeen(live?.last_seen_at ?? chat.last_seen_at)} className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#E0EFEA] text-sm font-semibold text-[#005B45]">
+                  {name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()}
+                  {isOnline && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#009B75]" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="flex-1 truncate text-sm font-semibold" title={chat.user.email || name}>{name}</span>
+                    <time className={pending ? 'text-xs font-medium tabular-nums text-[#99510A]' : 'text-xs text-[#67726F]'}>
+                      {pending ? waitDuration(chat, now) : today ? formatLocalTime(time) : formatLocalDate(time)}
+                    </time>
+                    {unread && <span role="img" aria-label="Unread" className="h-2.5 w-2.5 rounded-full bg-[#008060]" />}
                   </div>
-                  <p className="m-0 mt-1 break-all text-xs text-[#6D7175]">{group.email || 'No email'}</p>
-                  <ModerationLabel label={group.moderationLabel} />
+                  <p className={`my-1 truncate text-sm ${unread ? 'font-medium text-[#202223]' : 'text-[#626D6A]'}`}>
+                    {last?.origin === 'admin' && 'Agent · '}{last?.content || 'No messages'}
+                  </p>
+                  <div className="flex items-center gap-2 text-xs text-[#68726F]">
+                    <span className={pending ? 'shrink-0 rounded-full bg-[#FFF0D6] px-2 py-0.5 font-medium text-[#85470B]' : chat.handoff.status === 'agent_active' ? 'font-medium text-[#006E52]' : ''}>
+                      {pending ? 'Waiting' : chat.handoff.status === 'agent_active' ? 'Live' : 'Bot'}
+                    </span>
+                    {chat.handoff.status !== 'bot' && chat.handoff.reason === 'Team follow-up' && (
+                      <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[#B42318]">
+                        <ExclamationTriangleIcon aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2} />
+                        AI failure
+                      </span>
+                    )}
+                    <span className="truncate">{chat.title || 'Untitled chat'}</span>
+                    <ModerationLabel label={chat.user.moderation_label} />
+                    {!!chat.open_ticket_count && <span className="shrink-0 text-[#A0151A]">{chat.open_ticket_count} open</span>}
+                  </div>
                 </div>
-                {!group.isOnline ? <p className="col-start-2 m-0 text-xs text-[#6D7175] sm:col-start-auto sm:text-right">{formatLastSeen(group.lastSeenAt)}</p> : null}
-              </div>
-
-              <div className="divide-y divide-[#E1E3E5]">
-                {group.sessions.map((item) => {
-                  const conversationTitle = (item.title || '').trim() || 'Untitled chat'
-                  const handoffStatusText = handoffLabel(item.handoff.status)
-                  const lastMessageSourceText = item.last_message?.sender
-                    ? messageSourceLabel(item.last_message.origin, item.last_message.sender)
-                    : null
-                  return (
-                    <Link
-                      key={item.session_id}
-                      to={`/conversations/${encodeURIComponent(item.session_id)}`}
-                      className="group block px-4 py-4 no-underline transition hover:bg-[#F2F7F5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#008060]"
-                    >
-                      <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[1fr_auto] sm:gap-3">
-                        <div className="min-w-0">
-                          <p className="m-0 break-words text-sm font-semibold leading-relaxed text-[#202223] group-hover:text-[#006E52]">{conversationTitle}</p>
-                          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="rounded-full bg-[#F2F7F5] px-2 py-0.5 text-[11px] font-medium text-[#005B3E]">
-                              {item.message_count} {item.message_count === 1 ? 'message' : 'messages'}
-                            </span>
-                            {(item.open_ticket_count || 0) > 0 ? (
-                              <span className="rounded-full bg-[#FFF1F0] px-2 py-0.5 text-[11px] font-medium text-[#A0151A]">
-                                {(item.open_ticket_count || 0)} open ticket{(item.open_ticket_count || 0) > 1 ? 's' : ''}
-                              </span>
-                            ) : null}
-                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${handoffBadgeClass(item.handoff.status)}`}>
-                              {handoffStatusText}
-                            </span>
-
-                          </div>
-                          <p className="m-0 mt-2 line-clamp-2 break-words text-sm leading-relaxed text-[#6D7175]">
-                            {lastMessageSourceText ? <span className="font-medium text-[#4A5560]">{lastMessageSourceText}: </span> : null}
-                            {item.last_message?.content || 'No messages yet.'}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2 text-xs text-[#6D7175] sm:flex-col sm:items-end sm:gap-1">
-                          <p className="m-0 whitespace-nowrap">{formatLocalDate(item.last_message?.created_at || item.created_at)}</p>
-                          <p className="m-0 whitespace-nowrap">{formatLocalTime(item.last_message?.created_at || item.created_at)}</p>
-                          <span className="font-medium text-[#006E52] sm:mt-2">Open chat →</span>
-                        </div>
-                      </div>
-                    </Link>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+              </Link>
+            )
+          })}
         </div>
-      </div>
-
-      <footer className="flex flex-col items-center justify-between gap-2 rounded-xl border border-[#E1E3E5] bg-white p-3 shadow-sm sm:flex-row">
-        <p className="m-0 text-sm text-[#6D7175]">
-          Page {page} of {pageInfo.totalPages || 1}
-        </p>
-        <div className="flex w-full items-center gap-2 sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-            disabled={!pageInfo.hasPrev}
-            className={`${secondaryButtonClass} flex-1 sm:flex-none`}
-          >
-            <ChevronLeftIcon className="-ml-0.5 mr-1 h-4 w-4" />
-            Previous
-          </button>
-          <button
-            type="button"
-            onClick={() => setPage((prev) => prev + 1)}
-            disabled={!pageInfo.hasNext}
-            className={`${secondaryButtonClass} flex-1 sm:flex-none`}
-          >
-            Next
-            <ChevronRightIcon className="-mr-0.5 ml-1 h-4 w-4" />
-          </button>
+        {(totalPages > 1 || page > 1) && (
+          <footer className="flex shrink-0 items-center justify-between border-t border-[#E1E3E5] px-3 py-1 text-xs text-[#52645E]">
+            <button className={iconButton} aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeftIcon className="h-4 w-4" /></button>
+            {page} / {Math.max(totalPages, page)}
+            <button className={iconButton} aria-label="Next page" disabled={page >= totalPages} onClick={() => setPage(page + 1)}><ChevronRightIcon className="h-4 w-4" /></button>
+          </footer>
+        )}
+      </aside>
+      {sessionKey ? (
+        <ConversationDetailPage key={sessionKey} apiKey={apiKey} presence={presence} onRead={markRead} />
+      ) : (
+        <div className="hidden flex-col items-center justify-center gap-12 overflow-y-auto bg-[#F8FAF9] p-6 md:flex">
+          <div className="flex max-w-full flex-col items-center gap-3">
+            <InboxIcon className="h-10 w-10 text-[#008060]" />
+            {next ? (
+              <>
+                <p className="text-sm text-[#52645E]">Next in line · Waiting {waitDuration(next, now)}</p>
+                <h2 className="max-w-full truncate text-2xl font-semibold">{nameOf(next)}</h2>
+                <p className="max-w-full truncate text-sm text-[#52645E]">{next.title}</p>
+                <Link to={chatPath(next)} className="mt-2 flex items-center gap-2 rounded-lg bg-[#008060] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#006E52]">
+                  Open chat <ArrowRightIcon className="h-4 w-4" />
+                </Link>
+              </>
+            ) : <h2 className="text-lg font-semibold">{queue.isError ? 'Queue unavailable' : queue.isLoading ? 'Loading queue…' : hasFilters && waiting ? 'No matching chats' : 'No chats waiting'}</h2>}
+          </div>
+          {stats && (
+            <dl className="grid grid-cols-2 gap-5 border-t border-[#DDE3E1] pt-6 text-center lg:grid-cols-4">
+              {[['Customers', stats.total_users], ['Chats', stats.total_sessions], ['Messages', stats.total_messages], ['Sent today', stats.messages_today]].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-[#52645E]">{label}</dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">{value.toLocaleString()}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
-      </footer>
+      )}
     </section>
   )
 }

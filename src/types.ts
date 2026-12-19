@@ -79,6 +79,9 @@ export type AdminAttachment = {
 }
 
 export type AdminMessage = {
+  offline_email_status?: 'queued' | 'sent' | 'failed'
+  handoff_event?: 'ai_failure' | 'customer_request' | 'ended'
+  failure_detail?: string
   id: number
   sender: string
   origin?: 'user' | 'bot' | 'admin' | 'system' | null
@@ -118,6 +121,12 @@ export type AdminConversationThreadResponse = {
 }
 
 export type AdminStats = {
+  support_7d?: {
+    handoffs: number
+    answered: number
+    ai_failures: number
+    median_first_reply_seconds: number | null
+  }
   total_users: number
   total_sessions: number
   total_messages: number

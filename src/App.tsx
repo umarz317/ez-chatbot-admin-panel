@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { clearAdminAuthToken, getAdminAuthToken, setAdminAuthToken } from './auth/storage'
 import { AdminLayout } from './components/AdminLayout'
 import { ProtectedRoute } from './components/ProtectedRoute'
-import { ConversationDetailPage } from './pages/ConversationDetailPage'
 import { ConversationsPage } from './pages/ConversationsPage'
 import { LoginPage } from './pages/LoginPage'
 import { TicketsPage } from './pages/TicketsPage'
@@ -36,14 +35,10 @@ function App() {
       />
 
       <Route element={<ProtectedRoute authToken={authToken} />}>
-        <Route element={<AdminLayout onLogout={handleLogout} />}>
+        <Route element={<AdminLayout apiKey={authToken} onLogout={handleLogout} />}>
           <Route
-            path="/conversations"
+            path="/conversations/:sessionKey?"
             element={<ConversationsPage apiKey={authToken} presence={presence} />}
-          />
-          <Route
-            path="/conversations/:sessionKey"
-            element={<ConversationDetailPage apiKey={authToken} presence={presence} />}
           />
           <Route
             path="/tickets"
